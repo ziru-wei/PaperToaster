@@ -1,15 +1,44 @@
-// Label columns: any number of named, multi-select label properties.
+// Label columns: any number of named, user-made properties.
 //
-// The column list and each label's color are a synced setting. A paper keeps
-// its labels as `labels: { [columnId]: string[] }`. The original "Label"
-// column also mirrors its first label into `paper.group`, which older code
-// (archive lifecycle, mentions, table export) still reads.
+// The column list (with each column's type) and each label's color are a
+// synced setting. A paper keeps every column's value as
+// `labels: { [columnId]: string[] }`, whatever the column's type:
+//   - "labels" (multi-select): the labels, oldest first;
+//   - "checkbox": ["Yes"], ["No"], or [] when it is not set;
+//   - "text": [text], or [] when empty.
+// Values are read through the column's type, so switching a column's type
+// keeps what papers stored, and switching back shows it again.
+// The original "Label" column is always multi-select and also mirrors its
+// first label into `paper.group`, which older code (archive lifecycle,
+// mentions, table export) still reads.
 
 export const LABEL_COLUMNS_STORAGE_KEY = "paperLabelColumnsV1";
 export const DEFAULT_LABEL_COLUMN_ID = "label";
 export const LABEL_TONE_COUNT = 10;
 const MAX_LABEL_CHARS = 64;
 const MAX_COLUMN_NAME_CHARS = 40;
+export const MAX_TEXT_COLUMN_CHARS = 2000;
+
+export const LABEL_COLUMN_TYPE = {
+  LABELS: "labels",
+  CHECKBOX: "checkbox",
+  TEXT: "text"
+};
+
+export const LABEL_COLUMN_TYPE_OPTIONS = [
+  { id: LABEL_COLUMN_TYPE.LABELS, label: "Multi-label" },
+  { id: LABEL_COLUMN_TYPE.CHECKBOX, label: "Checkbox" },
+  { id: LABEL_COLUMN_TYPE.TEXT, label: "Text" }
+];
+
+export function normalizeLabelColumnType(value) {
+  return Object.values(LABEL_COLUMN_TYPE).includes(value) ? value : LABEL_COLUMN_TYPE.LABELS;
+}
+
+export function getLabelColumnType(settings, columnId) {
+  if (columnId === DEFAULT_LABEL_COLUMN_ID) return LABEL_COLUMN_TYPE.LABELS;
+  return normalizeLabelColumnType(settings?.columns?.find((column) => column.id === columnId)?.type);
+}
 
 export function normalizeLabelName(value) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, MAX_LABEL_CHARS);
@@ -35,10 +64,15 @@ export function normalizeLabelColumns(value) {
     const id = String(column?.id || "").trim();
     if (!/^[a-z][\w-]{0,40}$/i.test(id) || seen.has(id)) continue;
     seen.add(id);
-    columns.push({ id, name: normalizeColumnName(column.name) || "Labels" });
+    columns.push({
+      id,
+      name: normalizeColumnName(column.name) || "Labels",
+      // The original column stays multi-select: archive and mentions read it as labels.
+      type: id === DEFAULT_LABEL_COLUMN_ID ? LABEL_COLUMN_TYPE.LABELS : normalizeLabelColumnType(column.type)
+    });
   }
   if (!seen.has(DEFAULT_LABEL_COLUMN_ID)) {
-    columns.unshift({ id: DEFAULT_LABEL_COLUMN_ID, name: "Label" });
+    columns.unshift({ id: DEFAULT_LABEL_COLUMN_ID, name: "Label", type: LABEL_COLUMN_TYPE.LABELS });
   }
   const colors = {};
   for (const [columnId, map] of Object.entries(value?.colors || {})) {
@@ -77,6 +111,66 @@ export function getPaperLabels(paper, columnId = DEFAULT_LABEL_COLUMN_ID) {
   const stored = paper?.labels?.[columnId];
   if (Array.isArray(stored)) return normalizeLabelList(stored);
   return columnId === DEFAULT_LABEL_COLUMN_ID ? normalizeLabelList(paper?.group || []) : [];
+}
+
+// What a paper stored for a column, untouched by any column type.
+export function getStoredColumnValues(paper, columnId = DEFAULT_LABEL_COLUMN_ID) {
+  const stored = paper?.labels?.[columnId];
+  if (Array.isArray(stored)) return stored.map((value) => String(value ?? "")).filter((value) => value.trim());
+  return columnId === DEFAULT_LABEL_COLUMN_ID ? normalizeLabelList(paper?.group || []) : [];
+}
+
+// A checkbox value is set by a lone yes-like or no-like value; anything else
+// (say, labels kept from when the column was multi-select) reads as not set.
+const YES_VALUES = new Set(["yes", "y", "true", "是", "✓"]);
+const NO_VALUES = new Set(["no", "n", "false", "否", "✗"]);
+
+export function getYesNoValue(values) {
+  if (!Array.isArray(values) || values.length !== 1) return null;
+  const value = String(values[0]).trim().toLowerCase();
+  if (YES_VALUES.has(value)) return true;
+  if (NO_VALUES.has(value)) return false;
+  return null;
+}
+
+// true, false, or null when not set.
+export function getPaperCheckbox(paper, columnId) {
+  return getYesNoValue(getStoredColumnValues(paper, columnId));
+}
+
+export function getCheckboxStoredValues(value) {
+  return value === true ? ["Yes"] : value === false ? ["No"] : [];
+}
+
+// Text columns show labels kept from another type joined by commas.
+export function getPaperText(paper, columnId) {
+  return getStoredColumnValues(paper, columnId).map((value) => value.trim()).join(", ");
+}
+
+export function normalizeColumnText(value) {
+  return String(value || "").replace(/[\r\n]+/g, " ").trim().slice(0, MAX_TEXT_COLUMN_CHARS);
+}
+
+// The value a column's sort, search and export use, as text.
+export function getPaperColumnDisplayValue(paper, columnId, type) {
+  if (type === LABEL_COLUMN_TYPE.CHECKBOX) {
+    const value = getPaperCheckbox(paper, columnId);
+    return value === true ? "Yes" : value === false ? "No" : "";
+  }
+  if (type === LABEL_COLUMN_TYPE.TEXT) return getPaperText(paper, columnId);
+  return getPaperLabels(paper, columnId).join(", ");
+}
+
+// Turning a text column into labels splits its text on commas, like Notion.
+export function splitTextIntoLabels(values) {
+  return normalizeLabelList(values.flatMap((value) => String(value).split(/[,，;；\n]/)));
+}
+
+// A copy of the paper record with one column's raw values replaced (text and checkbox columns).
+export function withStoredColumnValues(paper, columnId, values) {
+  if (columnId === DEFAULT_LABEL_COLUMN_ID) return withPaperLabels(paper, columnId, values);
+  const next = (Array.isArray(values) ? values : [values]).map((value) => String(value ?? "")).filter((value) => value.trim());
+  return { ...paper, labels: { ...(paper?.labels || {}), [columnId]: next } };
 }
 
 // A copy of the paper record with one column's labels replaced.

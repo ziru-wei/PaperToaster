@@ -131,3 +131,67 @@ test("abstract-only agent documents keep the opening and Abstract with the full 
   const fallback = selectAbstractSpans(noAbstract);
   assert.ok(fallback.length >= 1 && fallback.length < noAbstract.length);
 });
+
+test("label columns default to multi-label and keep a valid type", async () => {
+  const { normalizeLabelColumns, getLabelColumnType } = await import("../src/storage/label-columns.js");
+  const settings = normalizeLabelColumns({
+    columns: [
+      { id: "label", name: "Label", type: "text" },
+      { id: "labels-a", name: "Read" },
+      { id: "labels-b", name: "Done", type: "checkbox" },
+      { id: "labels-c", name: "Notes", type: "text" },
+      { id: "labels-d", name: "Odd", type: "date" }
+    ]
+  });
+  assert.deepEqual(settings.columns.map((column) => column.type), ["labels", "labels", "checkbox", "text", "labels"]);
+  assert.equal(getLabelColumnType(settings, "label"), "labels", "the original column stays multi-label");
+  assert.equal(getLabelColumnType(settings, "labels-b"), "checkbox");
+  assert.equal(getLabelColumnType(settings, "missing"), "labels");
+});
+
+test("column values read through the column type without losing what was stored", async () => {
+  const {
+    getPaperCheckbox,
+    getPaperColumnDisplayValue,
+    getPaperLabels,
+    getPaperText,
+    getCheckboxStoredValues,
+    withStoredColumnValues
+  } = await import("../src/storage/label-columns.js");
+  const paper = { labels: { c: ["skim", "later"], y: ["是"], n: ["No"] } };
+  assert.equal(getPaperCheckbox(paper, "c"), null, "labels that are not yes/no read as not set");
+  assert.equal(getPaperCheckbox(paper, "y"), true);
+  assert.equal(getPaperCheckbox(paper, "n"), false);
+  assert.equal(getPaperText(paper, "c"), "skim, later");
+  assert.deepEqual(getPaperLabels(paper, "c"), ["skim", "later"], "switching back keeps the labels");
+  assert.equal(getPaperColumnDisplayValue(paper, "y", "checkbox"), "Yes");
+  assert.deepEqual(getCheckboxStoredValues(true), ["Yes"]);
+  assert.deepEqual(getCheckboxStoredValues(null), []);
+
+  const long = "x".repeat(300);
+  const withText = withStoredColumnValues(paper, "t", [long]);
+  assert.equal(getPaperText(withText, "t"), long, "text is not cut to a label's length");
+  assert.equal(withText.group, undefined, "only the original column mirrors into group");
+});
+
+test("text turned into labels splits on commas", async () => {
+  const { splitTextIntoLabels } = await import("../src/storage/label-columns.js");
+  assert.deepEqual(splitTextIntoLabels(["RL, robotics，HCI; rl"]), ["RL", "robotics", "HCI"]);
+  assert.deepEqual(splitTextIntoLabels([]), []);
+});
+
+test("only multi-label columns sort by color; text columns can wrap", async () => {
+  const { setPaperLabelColumns, getPaperColorSort, getPaperPropertyDefinition } = await import("../src/dashboard/paper-properties.js");
+  setPaperLabelColumns([
+    { id: "label", name: "Label", type: "labels" },
+    { id: "labels-a", name: "Topic", type: "labels" },
+    { id: "labels-b", name: "Done", type: "checkbox" },
+    { id: "labels-c", name: "Notes", type: "text" }
+  ]);
+  assert.ok(getPaperColorSort("color:labels:labels-a"));
+  assert.equal(getPaperColorSort("color:labels:labels-b"), null);
+  assert.equal(getPaperColorSort("color:labels:labels-c"), null);
+  assert.ok(getPaperPropertyDefinition("labels:labels-c").options.includes("wrap"));
+  assert.equal(getPaperPropertyDefinition("labels:labels-b").columnType, "checkbox");
+  setPaperLabelColumns([]);
+});

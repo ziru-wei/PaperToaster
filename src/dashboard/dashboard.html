@@ -27,6 +27,9 @@
             </button>
             <div id="paperGroupMenu" class="click-menu sort-menu" role="menu" hidden></div>
           </div>
+          <button id="paperFilterButton" class="glass-button dashboard-icon-button filter-button" type="button" aria-label="Filter" title="Filter" aria-haspopup="dialog">
+            <span class="icon-mask filter-icon" aria-hidden="true"></span>
+          </button>
           <button id="paperPropertiesButton" class="glass-button dashboard-icon-button" type="button" aria-label="Properties" title="Properties" aria-haspopup="menu" aria-expanded="false">
             <span class="icon-mask properties-icon" aria-hidden="true"></span>
           </button>
@@ -38,7 +41,7 @@
             <input id="paperSearch" type="search" placeholder="Loading local papers..." aria-label="Search papers">
           </div>
         </div>
-        <div id="paperViewSwitch" class="paper-view-switch" role="radiogroup" aria-label="View"></div>
+        <div id="paperViewSwitch" class="paper-view-switch" role="tablist" aria-label="Views"></div>
         <p id="librarySummary" class="dashboard-status" aria-live="polite"></p>
         <details id="googleSyncMenu" class="dashboard-google-sync">
           <summary id="googleSyncIndicator" class="google-sync-menu-button" data-state="disconnected" title="Google sync: not connected" aria-label="Google sync: not connected">
@@ -55,6 +58,8 @@
           </div>
         </details>
       </header>
+
+      <div id="viewFilterBar" class="view-filter-bar" role="toolbar" aria-label="Filters" hidden></div>
 
       <section id="bulkActions" class="bulk-actions is-hidden" aria-live="polite" aria-hidden="true">
         <div class="keyboard-prompts" aria-label="Selection shortcuts">

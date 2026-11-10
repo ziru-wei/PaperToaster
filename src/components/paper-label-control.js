@@ -33,18 +33,6 @@ export function getPaperLabelOptions(papers, { columnId = DEFAULT_LABEL_COLUMN_I
   return [...options.values()].sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: "base" }));
 }
 
-// A column whose value is just "yes" or "no" reads as a check or a cross.
-const YES_LABELS = new Set(["yes", "y", "true", "是"]);
-const NO_LABELS = new Set(["no", "n", "false", "否"]);
-
-export function getYesNoLabelValue(labels) {
-  if (labels.length !== 1) return null;
-  const value = labels[0].toLowerCase();
-  if (YES_LABELS.has(value)) return true;
-  if (NO_LABELS.has(value)) return false;
-  return null;
-}
-
 export function createPaperLabelControl({
   paper,
   columnId = DEFAULT_LABEL_COLUMN_ID,
@@ -52,8 +40,6 @@ export function createPaperLabelControl({
   labels = getPaperLabels(paper, columnId),
   options = [],
   appearance = "colored",
-  // "card" shows "<column name> ✓"; "list" shows only the mark.
-  yesNoDisplay = "card",
   onChangeLabels,
   onRenameLabel,
   onDeleteLabel,
@@ -68,23 +54,8 @@ export function createPaperLabelControl({
   button.className = "paper-group-button";
   button.dataset.labelAnchor = `${paper?.documentKey || ""}|${columnId}`;
   button.classList.toggle("empty", !selected.length);
-  const yesNo = getYesNoLabelValue(selected);
-  if (yesNo !== null) {
-    button.classList.add("yes-no", yesNo ? "yes" : "no");
-    if (yesNoDisplay === "card") {
-      const name = document.createElement("span");
-      name.className = "paper-group-yes-no-name";
-      name.textContent = columnName;
-      button.append(name);
-    }
-    const mark = document.createElement("span");
-    mark.className = "paper-group-yes-no-mark";
-    mark.setAttribute("aria-hidden", "true");
-    button.append(mark);
-  } else {
-    for (const name of selected) {
-      button.append(createLabelPill(name, findOption(options, name), appearance));
-    }
+  for (const name of selected) {
+    button.append(createLabelPill(name, findOption(options, name), appearance));
   }
   button.title = selected.length ? `${columnName}: ${selected.join(", ")}` : `Add ${columnName}`;
   button.setAttribute("aria-label", selected.length ? `Edit ${columnName}: ${selected.join(", ")}` : `Add ${columnName}`);
@@ -105,6 +76,109 @@ export function createPaperLabelControl({
   });
 
   control.append(button);
+  return control;
+}
+
+// A checkbox column: one click cycles not set → ✓ → ✗ → not set. "card"
+// shows "<column name> ✓" (and nothing until set); "list" shows only the mark.
+export function createPaperCheckboxControl({ value = null, columnName = "Checkbox", display = "list", onChange }) {
+  const control = document.createElement("div");
+  control.className = "paper-group-control paper-checkbox-control";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "paper-group-button paper-checkbox-button";
+  const state = value === true ? "yes" : value === false ? "no" : "unset";
+  button.classList.add(state);
+  if (display === "card") {
+    const name = document.createElement("span");
+    name.className = "paper-checkbox-name";
+    name.textContent = columnName;
+    button.append(name);
+  }
+  const mark = document.createElement("span");
+  mark.className = "paper-checkbox-mark";
+  mark.setAttribute("aria-hidden", "true");
+  button.append(mark);
+  const next = value === true ? false : value === false ? null : true;
+  const stateText = { yes: "yes", no: "no", unset: "not set" }[state];
+  button.title = `${columnName}: ${stateText} · click for ${next === true ? "yes" : next === false ? "no" : "not set"}`;
+  button.setAttribute("aria-label", `${columnName}: ${stateText}`);
+  button.setAttribute("role", "checkbox");
+  button.setAttribute("aria-checked", value === true ? "true" : value === false ? "false" : "mixed");
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    button.disabled = true;
+    Promise.resolve(onChange?.(next)).catch((error) => {
+      console.debug("[Paper Toaster] Could not update checkbox", error);
+    }).finally(() => { button.disabled = false; });
+  });
+  control.append(button);
+  return control;
+}
+
+// A text column outside the list view (the side panel): click to edit in
+// place, Enter or blur saves, Escape cancels.
+export function createPaperTextControl({ value = "", columnName = "Text", maxLength = 2000, onChange }) {
+  const control = document.createElement("div");
+  control.className = "paper-group-control paper-text-control";
+  let current = String(value || "");
+
+  const render = () => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "paper-text-button";
+    button.classList.toggle("empty", !current);
+    button.textContent = current || `Add ${columnName}`;
+    button.title = current ? `${columnName}: ${current}` : `Add ${columnName}`;
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      edit();
+    });
+    control.replaceChildren(button);
+  };
+
+  const edit = () => {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "paper-text-input";
+    input.value = current;
+    input.maxLength = maxLength;
+    input.placeholder = columnName;
+    input.spellcheck = false;
+    input.setAttribute("aria-label", columnName);
+    let finished = false;
+    const finish = (commit) => {
+      if (finished) return;
+      finished = true;
+      const next = input.value.replace(/[\r\n]+/g, " ").trim();
+      if (commit && next !== current) {
+        current = next;
+        Promise.resolve(onChange?.(next)).catch((error) => {
+          console.debug("[Paper Toaster] Could not update text", error);
+        });
+      }
+      render();
+    };
+    input.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        finish(true);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        finish(false);
+      }
+    });
+    input.addEventListener("blur", () => finish(true));
+    control.replaceChildren(input);
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
+
+  render();
   return control;
 }
 

@@ -4,11 +4,17 @@ import {
   getLibraryPaperSummary,
   listLibraryPaperGroups,
   renameLibraryPaperLabel,
+  setLibraryPaperColumnValues,
   setLibraryPaperLabels,
   setLibraryPaperStarred
 } from "../storage/library-store.js";
 import {
+  LABEL_COLUMN_TYPE,
+  MAX_TEXT_COLUMN_CHARS,
+  getCheckboxStoredValues,
+  getPaperCheckbox,
   getPaperLabels,
+  getPaperText,
   normalizeLabelColumns,
   readLabelColumns,
   withLabelTone,
@@ -17,7 +23,9 @@ import {
   writeLabelColumns
 } from "../storage/label-columns.js";
 import {
+  createPaperCheckboxControl,
   createPaperLabelControl,
+  createPaperTextControl,
   getPaperLabelOptions
 } from "../components/paper-label-control.js";
 
@@ -140,6 +148,24 @@ export function createPaperActionsController({
         name.textContent = column.name;
         wrapper.append(name);
       }
+      if (column.type === LABEL_COLUMN_TYPE.CHECKBOX) {
+        wrapper.append(createPaperCheckboxControl({
+          value: getPaperCheckbox(labelPaper, column.id),
+          columnName: column.name,
+          display: settings.columns.length > 1 ? "list" : "card",
+          onChange: (value) => changeColumnValues(labelPaper, column.id, getCheckboxStoredValues(value))
+        }));
+        return wrapper;
+      }
+      if (column.type === LABEL_COLUMN_TYPE.TEXT) {
+        wrapper.append(createPaperTextControl({
+          value: getPaperText(labelPaper, column.id),
+          columnName: column.name,
+          maxLength: MAX_TEXT_COLUMN_CHARS,
+          onChange: (text) => changeColumnValues(labelPaper, column.id, text ? [text] : [])
+        }));
+        return wrapper;
+      }
       wrapper.append(createPaperLabelControl({
         paper: labelPaper,
         columnId: column.id,
@@ -164,6 +190,25 @@ export function createPaperActionsController({
   let labelChangeChain = Promise.resolve();
   function changeLabels(...args) {
     labelChangeChain = labelChangeChain.catch(() => {}).then(() => applyLabelChange(...args));
+    return labelChangeChain;
+  }
+
+  // Checkbox and text values are stored as given, without label colors.
+  function changeColumnValues(paper, columnId, values) {
+    labelChangeChain = labelChangeChain.catch(() => {}).then(async () => {
+      try {
+        await setLibraryPaperColumnValues(paper.documentKey, columnId, values, {
+          canonicalUrl: paper.canonicalUrl,
+          title: paper.title,
+          titleSource: paper.titleSource
+        });
+        notifyLibraryPaperActivityChanged(paper.documentKey);
+        await refresh();
+      } catch (error) {
+        onError?.(`Could not update this column.\n${error.message || String(error)}`);
+        throw error;
+      }
+    });
     return labelChangeChain;
   }
 

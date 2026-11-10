@@ -2,8 +2,11 @@ import { getLocalPdfHashFromDocumentKey, getLocalPdfViewerUrl } from "./document
 import {
   DEFAULT_LABEL_COLUMN_ID,
   getPaperLabels,
+  getStoredColumnValues,
   normalizeLabelName,
-  withPaperLabels
+  splitTextIntoLabels,
+  withPaperLabels,
+  withStoredColumnValues
 } from "./label-columns.js";
 import {
   CONVERSATION_THREAD_STORE,
@@ -236,7 +239,16 @@ export function deleteLibraryPaperGroup(group, options = {}) {
 }
 
 // Replaces a paper's labels in one column. There is no limit on how many labels exist.
-export async function setLibraryPaperLabels(documentKey, columnId, labels, fallback = {}) {
+export function setLibraryPaperLabels(documentKey, columnId, labels, fallback = {}) {
+  return updateLibraryPaperRecord(documentKey, fallback, (record) => withPaperLabels(record, columnId, labels));
+}
+
+// Replaces what a paper stores for a text or checkbox column, kept as given.
+export function setLibraryPaperColumnValues(documentKey, columnId, values, fallback = {}) {
+  return updateLibraryPaperRecord(documentKey, fallback, (record) => withStoredColumnValues(record, columnId, values));
+}
+
+async function updateLibraryPaperRecord(documentKey, fallback, transform) {
   const normalizedDocumentKey = String(documentKey || "").trim();
   if (!normalizedDocumentKey) {
     return;
@@ -246,7 +258,7 @@ export async function setLibraryPaperLabels(documentKey, columnId, labels, fallb
   const store = transaction.objectStore(PAPER_STORE);
   const existing = await requestToPromise(store.get(normalizedDocumentKey));
   const now = Date.now();
-  store.put(withPaperLabels({
+  store.put(transform({
     ...(existing || {}),
     documentKey: normalizedDocumentKey,
     canonicalUrl: existing?.canonicalUrl || fallback.canonicalUrl || "",
@@ -259,8 +271,29 @@ export async function setLibraryPaperLabels(documentKey, columnId, labels, fallb
     isStarred: Boolean(existing?.isStarred),
     starredAt: existing?.starredAt || null,
     archivedAt: normalizeArchivedAt(existing?.archivedAt)
-  }, columnId, labels));
+  }));
   await transactionDone(transaction);
+}
+
+// A text column turned into labels: each paper's text splits on commas into
+// labels, on the board and in the archive alike.
+export async function splitLibraryColumnTextIntoLabels(columnId) {
+  const db = await openPaperDatabase();
+  const papers = await getAllFromStore(db, PAPER_STORE);
+  const changed = papers.filter((paper) => {
+    const stored = getStoredColumnValues(paper, columnId);
+    const split = splitTextIntoLabels(stored);
+    return stored.length !== split.length || stored.some((value, index) => value !== split[index]);
+  });
+  if (!changed.length) return [];
+  const now = Date.now();
+  const transaction = db.transaction(PAPER_STORE, "readwrite");
+  const store = transaction.objectStore(PAPER_STORE);
+  changed.forEach((paper) => {
+    store.put({ ...withPaperLabels(paper, columnId, splitTextIntoLabels(getStoredColumnValues(paper, columnId))), updatedAt: now });
+  });
+  await transactionDone(transaction);
+  return changed.map((paper) => paper.documentKey).filter(Boolean);
 }
 
 // Renames a label on every paper in the scope that has it; renaming onto an
@@ -308,7 +341,8 @@ async function updateLabelsInScope(columnId, label, options, transform) {
 function collectPaperLabels(paper) {
   const labels = {};
   for (const columnId of Object.keys(paper?.labels || {})) {
-    labels[columnId] = getPaperLabels(paper, columnId);
+    // Kept as stored: text columns hold more than a label's 64 characters.
+    labels[columnId] = getStoredColumnValues(paper, columnId);
   }
   labels[DEFAULT_LABEL_COLUMN_ID] = getPaperLabels(paper, DEFAULT_LABEL_COLUMN_ID);
   return labels;

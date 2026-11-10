@@ -1,10 +1,22 @@
 import {
+  createPaperCheckboxControl,
   createPaperLabelControl,
   getPaperLabelOptions,
-  getYesNoLabelValue,
   normalizePaperLabel
 } from "../components/paper-label-control.js";
-import { DEFAULT_LABEL_COLUMN_ID, getLabelToneHueRank, getPaperLabels } from "../storage/label-columns.js";
+import {
+  DEFAULT_LABEL_COLUMN_ID,
+  LABEL_COLUMN_TYPE,
+  LABEL_COLUMN_TYPE_OPTIONS,
+  MAX_TEXT_COLUMN_CHARS,
+  getCheckboxStoredValues,
+  getLabelColumnType,
+  getLabelToneHueRank,
+  getPaperCheckbox,
+  getPaperColumnDisplayValue,
+  getPaperLabels,
+  getPaperText
+} from "../storage/label-columns.js";
 import { normalizeDocumentUrl } from "../storage/document-key.js";
 import {
   PAPER_VIEW,
@@ -86,6 +98,8 @@ export function renderPaperList({
   onAddLabelColumn,
   onRenameLabelColumn,
   onDeleteLabelColumn,
+  onSetLabelColumnType,
+  onChangePaperColumnValues,
   boardOrganizeBy = "label"
 }) {
   disposeDashboardDrags(container);
@@ -98,6 +112,7 @@ export function renderPaperList({
     appearance: isArchiveView ? "gray" : "colored"
   });
   labelContext = {
+    settings: labelSettings,
     columns: labelSettings.columns,
     optionsByColumn: new Map(labelSettings.columns.map((column) => [column.id, getPaperLabelOptions(labelOptionPapers, {
       columnId: column.id,
@@ -113,7 +128,9 @@ export function renderPaperList({
     onSetLabelTone,
     onAddLabelColumn,
     onRenameLabelColumn,
-    onDeleteLabelColumn
+    onDeleteLabelColumn,
+    onSetLabelColumnType,
+    onChangePaperColumnValues
   };
   const paperRecords = sortDashboardRecords(
     papers.map((paper) => ({ type: "single-paper", paper, preview: previews.get(paper.documentKey) })),
@@ -731,6 +748,12 @@ async function movePaperBetweenGroups(paper, sourceGroup, targetGroup, container
     const from = source.dataset.groupLabel || "";
     const to = target.dataset.groupLabel || "";
     if (from.toLowerCase() === to.toLowerCase()) continue;
+    if (getColumnType(columnId) === LABEL_COLUMN_TYPE.CHECKBOX) {
+      const values = getCheckboxStoredValues(to === "Yes" ? true : to === "No" ? false : null);
+      current = { ...current, labels: { ...(current.labels || {}), [columnId]: values } };
+      await labelContext?.onChangePaperColumnValues?.(paper, columnId, values);
+      continue;
+    }
     const next = getPaperLabels(current, columnId).filter((label) => label.toLowerCase() !== from.toLowerCase());
     if (to && !next.some((label) => label.toLowerCase() === to.toLowerCase())) next.push(to);
     current = { ...current, labels: { ...(current.labels || {}), [columnId]: next } };
@@ -1124,10 +1147,15 @@ function getGroupModeLabelColumnId(mode) {
   return String(mode || "").startsWith("label:") ? mode.slice("label:".length) : DEFAULT_LABEL_COLUMN_ID;
 }
 
-// "Yes" alone says little as a group title, so yes/no groups name their column.
-function getLabelGroupTitle(label, columnName) {
+function getColumnType(columnId) {
+  return getLabelColumnType(labelContext?.settings, columnId);
+}
+
+// "Yes" alone says little as a group title, so checkbox groups name their column.
+function getLabelGroupTitle(label, columnName, columnType) {
+  if (columnType === LABEL_COLUMN_TYPE.CHECKBOX) return `${columnName}: ${label || "Not set"}`;
   if (!label) return `No ${columnName}`;
-  return getYesNoLabelValue([label]) === null ? label : `${columnName}: ${label}`;
+  return label;
 }
 
 // One group per label; a paper with several labels appears in each of them.
@@ -1140,8 +1168,12 @@ function createLabelGroups(paperRecords, preferredOrder = [], columnId = DEFAULT
     if (!recordsByLabel.has(key)) recordsByLabel.set(key, { label, records: [] });
     recordsByLabel.get(key).records.push(record);
   };
+  const columnType = getColumnType(columnId);
   paperRecords.forEach((record) => {
-    const labels = getPaperLabels(record.paper, columnId);
+    // A checkbox column groups into Yes, No and not set.
+    const labels = columnType === LABEL_COLUMN_TYPE.CHECKBOX
+      ? [getPaperColumnDisplayValue(record.paper, columnId, columnType)].filter(Boolean)
+      : getPaperLabels(record.paper, columnId);
     if (!labels.length) addTo("", record);
     labels.forEach((label) => addTo(label, record));
   });
@@ -1151,14 +1183,15 @@ function createLabelGroups(paperRecords, preferredOrder = [], columnId = DEFAULT
   const groups = [...recordsByLabel.values()].sort((left, right) => {
     if (!left.label) return 1;
     if (!right.label) return -1;
+    if (columnType === LABEL_COLUMN_TYPE.CHECKBOX) return left.label === "Yes" ? -1 : right.label === "Yes" ? 1 : 0;
     return left.label.localeCompare(right.label, undefined, { sensitivity: "base" });
   }).map((group) => ({
     ...group,
     rawLabel: group.label,
     columnId,
-    label: getLabelGroupTitle(group.label, labelContext?.columns.find((column) => column.id === columnId)?.name || "label"),
+    label: getLabelGroupTitle(group.label, labelContext?.columns.find((column) => column.id === columnId)?.name || "label", columnType),
     key: `${keyPrefix}${group.label ? group.label.toLowerCase() : "__unlabeled__"}`,
-    tone: group.label && Number.isInteger(toneByLabel.get(group.label.toLowerCase()))
+    tone: columnType === LABEL_COLUMN_TYPE.LABELS && group.label && Number.isInteger(toneByLabel.get(group.label.toLowerCase()))
       ? toneByLabel.get(group.label.toLowerCase())
       : "neutral"
   }));
@@ -1432,7 +1465,24 @@ function createPaperCard({
         main.append(line);
         return;
       }
-      if (getPaperPropertyLabelColumnId(property.id)) {
+      const columnId = getPaperPropertyLabelColumnId(property.id);
+      if (columnId && getColumnType(columnId) === LABEL_COLUMN_TYPE.TEXT) {
+        // Text columns read like the short note: a line of their own.
+        if (!content) return;
+        const line = document.createElement("p");
+        line.className = "paper-card-property paper-card-property-column-text";
+        const text = document.createElement("span");
+        text.className = "paper-card-property-text";
+        text.textContent = content;
+        line.classList.add("with-icon");
+        line.append(createPaperPropertyIcon(property.id, "paper-card-property-icon"), text);
+        line.title = `${property.label}: ${content}`;
+        applyCardWrap(line, property.id, wrapOptions);
+        main.append(line);
+        return;
+      }
+      if (columnId) {
+        if (!content) return;
         const meta = document.createElement("div");
         meta.className = "paper-footer-meta";
         meta.append(content);
@@ -1531,7 +1581,10 @@ function createPropertyContent(propertyId, {
 }) {
   const labelColumnId = getPaperPropertyLabelColumnId(propertyId);
   if (labelColumnId) {
-    return createLabelColumnControl(paper, labelColumnId, libraryView, compact ? "card" : "list");
+    const columnType = getColumnType(labelColumnId);
+    if (columnType === LABEL_COLUMN_TYPE.TEXT) return getPaperText(paper, labelColumnId);
+    if (columnType === LABEL_COLUMN_TYPE.CHECKBOX) return createCheckboxColumnControl(paper, labelColumnId, compact ? "card" : "list");
+    return createLabelColumnControl(paper, labelColumnId, libraryView);
   }
   switch (propertyId) {
     case "star":
@@ -1586,13 +1639,25 @@ function createFigureThumbnail(preview) {
   return image;
 }
 
-function createLabelColumnControl(paper, columnId, libraryView, yesNoDisplay = "card") {
+function createCheckboxColumnControl(paper, columnId, display) {
+  const column = labelContext?.columns.find((item) => item.id === columnId);
+  const value = getPaperCheckbox(paper, columnId);
+  // Cards leave an unset checkbox out, like an empty label column.
+  if (display === "card" && value === null) return "";
+  return createPaperCheckboxControl({
+    value,
+    columnName: column?.name || "Checkbox",
+    display,
+    onChange: (next) => labelContext?.onChangePaperColumnValues?.(paper, columnId, getCheckboxStoredValues(next))
+  });
+}
+
+function createLabelColumnControl(paper, columnId, libraryView) {
   const column = labelContext?.columns.find((item) => item.id === columnId);
   return createPaperLabelControl({
     paper,
     columnId,
     columnName: column?.name || "Label",
-    yesNoDisplay,
     labels: getPaperLabels(paper, columnId),
     options: labelContext?.optionsByColumn.get(columnId) || [],
     appearance: libraryView === "archive" || paper.labelState === "dead" ? "gray" : "colored",
@@ -1966,7 +2031,7 @@ function openPaperListColumnMenu({
       { label: ascLabel, checked: sorted && sortDirection === "asc", onSelect: () => onSort(definition.id, "asc") },
       { label: descLabel, checked: sorted && sortDirection === "desc", onSelect: () => onSort(definition.id, "desc") }
     ];
-    if (definition.columnId) {
+    if (definition.columnId && definition.columnType === LABEL_COLUMN_TYPE.LABELS) {
       const colorSorted = getPaperColorSort(labelContext?.sortId)?.id === definition.id;
       sortItems.push(
         { label: "Red → purple", checked: colorSorted && sortDirection === "asc", onSelect: () => onSort(definition.id, "asc", "color") },
@@ -2013,6 +2078,20 @@ function openPaperListColumnMenu({
       labelItems.push({ label: "Delete column", onSelect: () => labelContext.onDeleteLabelColumn?.(definition.columnId) });
     }
     sections.push({ heading: "Label column", items: labelItems });
+    // Like Notion's "Edit property → Type". The original Label column stays multi-label.
+    if (definition.columnId !== DEFAULT_LABEL_COLUMN_ID && labelContext?.onSetLabelColumnType) {
+      const currentType = getColumnType(definition.columnId);
+      sections.push({
+        heading: "Type",
+        items: LABEL_COLUMN_TYPE_OPTIONS.map((option) => ({
+          label: option.label,
+          checked: option.id === currentType,
+          onSelect: () => {
+            if (option.id !== currentType) labelContext.onSetLabelColumnType(definition.columnId, option.id);
+          }
+        }))
+      });
+    }
   }
   if (!definition.required) {
     sections.push({ heading: "Column", items: [{ label: "Hide", onSelect: () => onUpdate(definition.id, { visible: false }) }] });
@@ -2183,6 +2262,21 @@ function createPaperListRow({
       row.append(noteCell);
       return;
     }
+    const textColumnId = getPaperPropertyLabelColumnId(property.id);
+    if (textColumnId && getColumnType(textColumnId) === LABEL_COLUMN_TYPE.TEXT) {
+      const textCell = createInlineTextCell({
+        paper,
+        editKey: property.id,
+        className: `paper-list-cell-${property.id} paper-column-text-cell`,
+        value: getPaperText(paper, textColumnId),
+        placeholder: property.label,
+        maxLength: MAX_TEXT_COLUMN_CHARS,
+        onSave: (text) => labelContext?.onChangePaperColumnValues?.(paper, textColumnId, text ? [text] : [])
+      });
+      textCell.classList.toggle("wrap", isPaperPropertyWrapped(property, PAPER_VIEW.LIST));
+      row.append(textCell);
+      return;
+    }
     const cell = document.createElement("div");
     cell.className = `paper-list-cell paper-list-cell-${property.id}`;
     cell.classList.toggle("wrap", isPaperPropertyWrapped(property, PAPER_VIEW.LIST));
@@ -2216,10 +2310,24 @@ function createPaperListTitle(paper) {
 }
 
 function createShortNoteCell(paper, onUpdatePaperShortNote) {
+  return createInlineTextCell({
+    paper,
+    editKey: "shortNote",
+    className: "paper-list-cell-shortNote",
+    value: paper.shortNote || "",
+    placeholder: "Short note",
+    maxLength: PAPER_SHORT_NOTE_MAX_CHARS,
+    onSave: (text) => onUpdatePaperShortNote?.(paper, text)
+  });
+}
+
+// A list cell edited in place: click to type, Enter or blur saves, Escape cancels.
+function createInlineTextCell({ paper, editKey, className, value: initialValue, placeholder, maxLength, onSave }) {
   const cell = document.createElement("div");
-  cell.className = "paper-list-cell paper-list-cell-shortNote paper-short-note-cell";
+  cell.className = `paper-list-cell ${className} paper-short-note-cell`;
   cell.dataset.documentKey = paper.documentKey;
-  let value = paper.shortNote || "";
+  cell.dataset.editKey = editKey;
+  let value = initialValue || "";
 
   const save = (nextValue) => {
     const normalized = String(nextValue || "").replace(/[\r\n]+/g, " ").trim();
@@ -2227,14 +2335,15 @@ function createShortNoteCell(paper, onUpdatePaperShortNote) {
       return;
     }
     value = normalized;
-    Promise.resolve(onUpdatePaperShortNote?.(paper, normalized)).catch((error) => {
-      console.debug("[Paper Toaster] Could not save paper short note", error);
+    Promise.resolve(onSave?.(normalized)).catch((error) => {
+      console.debug(`[Paper Toaster] Could not save ${placeholder}`, error);
     });
   };
 
   const renderText = () => {
     const text = document.createElement("span");
     text.className = "paper-short-note-text";
+    text.dataset.placeholder = placeholder;
     text.textContent = value;
     cell.title = value;
     cell.classList.remove("editing");
@@ -2247,10 +2356,10 @@ function createShortNoteCell(paper, onUpdatePaperShortNote) {
     input.type = "text";
     input.className = "paper-short-note-input";
     input.value = draft;
-    input.maxLength = PAPER_SHORT_NOTE_MAX_CHARS;
-    input.placeholder = "Short note";
+    input.maxLength = maxLength;
+    input.placeholder = placeholder;
     input.spellcheck = false;
-    input.setAttribute("aria-label", `Short note for ${paper.title || "paper"}`);
+    input.setAttribute("aria-label", `${placeholder} for ${paper.title || "paper"}`);
     let finished = false;
     const finish = (commit, { refocusRow = false } = {}) => {
       if (finished || input.dataset.detached) {
@@ -2311,6 +2420,7 @@ function captureShortNoteEdit(container) {
   input.dataset.detached = "true";
   return {
     documentKey: cell.dataset.documentKey,
+    editKey: cell.dataset.editKey,
     draft: input.value,
     selectionStart: input.selectionStart,
     selectionEnd: input.selectionEnd,
@@ -2324,7 +2434,7 @@ function restoreShortNoteEdit(container, edit) {
     return;
   }
   const cell = [...container.querySelectorAll(".paper-short-note-cell")]
-    .find((candidate) => candidate.dataset.documentKey === edit.documentKey);
+    .find((candidate) => candidate.dataset.documentKey === edit.documentKey && candidate.dataset.editKey === edit.editKey);
   const editor = cell ? shortNoteEditors.get(cell) : null;
   if (editor) {
     editor.startEditing(edit);
@@ -2572,7 +2682,7 @@ function getRecordPropertyValue(record, propertyId) {
   }
   const { paper, preview } = record;
   const labelColumnId = getPaperPropertyLabelColumnId(propertyId);
-  if (labelColumnId) return getPaperLabels(paper, labelColumnId).join(", ");
+  if (labelColumnId) return getPaperColumnDisplayValue(paper, labelColumnId, getColumnType(labelColumnId));
   const metadata = preview?.metadata;
   switch (propertyId) {
     case "star": return paper.isStarred ? 1 : 0;

@@ -7,13 +7,42 @@ import {
   deleteLibraryPaperLabel,
   renameLibraryPaperGroup,
   renameLibraryPaperLabel,
+  setLibraryPaperColumnValues,
   setLibraryPaperGroup,
   setLibraryPaperLabels,
   setLibraryPaperShortNote,
-  setLibraryPaperStarred
+  setLibraryPaperStarred,
+  splitLibraryColumnTextIntoLabels
 } from "../storage/library-store.js";
 import { listComparisonSessions, setComparisonSessionStarred } from "../storage/comparison-store.js";
 import { createDashboardBulkActions } from "./dashboard-bulk-actions.js";
+import {
+  ACTIVE_VIEW_STORAGE_KEY,
+  MAX_PINNED_VIEWS,
+  SAVED_VIEWS_STORAGE_KEY,
+  canPinView,
+  countPinnedViews,
+  createDefaultSavedViews,
+  createViewId,
+  getNextViewName,
+  moveView,
+  normalizeSavedViews,
+  normalizeViewName,
+  resolveActiveViewId
+} from "./saved-views.js";
+import { openViewsMenu, renderViewSwitch } from "./view-switcher.js";
+import { createFilterBar } from "./filter-bar.js";
+import { closeAllPopovers } from "./dashboard-popover.js";
+import {
+  FILTER_TYPE,
+  createEmptyFilters,
+  hasFilters,
+  matchesViewFilters,
+  normalizeViewFilters
+} from "./view-filters.js";
+import { getPaperLabelOptions } from "../components/paper-label-control.js";
+import { PAPER_FIGURE_STATUS } from "../storage/paper-figure-store.js";
+import { abbreviateVenue } from "./venue-abbreviation.js";
 import {
   isDisplayablePaper,
   renderPaperList,
@@ -28,7 +57,11 @@ import {
   PAPER_COLOR_SORT_PREFIX,
   PAPER_PROPERTY_SORT_PREFIX,
   getPaperColorSort,
+  getPaperPropertyDefinition,
+  getPaperPropertyDefinitions,
+  getPaperPropertyFilterType,
   getPaperPropertySort,
+  isPaperPropertyAvailable,
   setPaperLabelColumns,
   isPaperPropertyVisible,
   normalizePaperView,
@@ -47,8 +80,14 @@ import { initializeFigurePreview } from "./figure-preview.js";
 import { importLocalPdfFile } from "../document/local-pdf-import.js";
 import {
   LABEL_COLUMNS_STORAGE_KEY,
+  LABEL_COLUMN_TYPE,
   createLabelColumnId,
+  getLabelColumnType,
+  getPaperCheckbox,
+  getPaperColumnDisplayValue,
   getPaperLabels,
+  getPaperText,
+  normalizeLabelColumnType,
   normalizeColumnName,
   normalizeLabelColumns,
   normalizeLabelList,
@@ -76,11 +115,12 @@ const PAPER_GROUP_MODE = {
   LATEST_ADDED: "latest-added",
   NONE: "none"
 };
-// Every label column can group papers ("label" is the original column,
-// "label:<columnId>" the others), followed by the time groupings.
+// Every multi-label and checkbox column can group papers ("label" is the
+// original column, "label:<columnId>" the others), followed by the time
+// groupings. Text columns hold free text, so they do not group.
 function getGroupOptions() {
   return [
-    ...state.labelSettings.columns.map((column) => ({
+    ...state.labelSettings.columns.filter((column) => column.type !== LABEL_COLUMN_TYPE.TEXT).map((column) => ({
       id: column.id === "label" ? PAPER_GROUP_MODE.LABEL : `label:${column.id}`,
       label: column.name
     })),
@@ -128,6 +168,14 @@ const state = {
   previews: new Map(),
   paperGroupMode: PAPER_GROUP_MODE.LABEL,
   viewSettings: {},
+  // Saved views (synced) and the one open on this device; its sort, grouping,
+  // properties and filters are the working state above and below.
+  savedViews: [],
+  activeViewId: "",
+  viewFilters: createEmptyFilters(),
+  // Papers and comparisons that match the search, before the view's filters.
+  searchedPapers: [],
+  searchedComparisons: [],
   boardOrganizeBy: PAPER_GROUP_MODE.LABEL,
   labelSettings: normalizeLabelColumns(),
   labelGroupOrder: [],
@@ -158,6 +206,8 @@ const elements = {
   sortButton: document.querySelector("#paperSortButton"),
   sortMenu: document.querySelector("#paperSortMenu"),
   paperViewSwitch: document.querySelector("#paperViewSwitch"),
+  filterButton: document.querySelector("#paperFilterButton"),
+  filterBar: document.querySelector("#viewFilterBar"),
   groupButton: document.querySelector("#paperGroupButton"),
   groupMenu: document.querySelector("#paperGroupMenu"),
   propertiesButton: document.querySelector("#paperPropertiesButton"),
@@ -177,6 +227,15 @@ const bulkActions = createDashboardBulkActions({
   onDeleteComplete: handlePapersDeleted,
   onRenderRequested: renderDashboard
 });
+const filterBar = createFilterBar({
+  bar: elements.filterBar,
+  button: elements.filterButton,
+  getFilters: () => state.viewFilters,
+  setFilters: setViewFilters,
+  getProperties: getFilterProperties,
+  getPropertyOptions: getFilterPropertyOptions
+});
+let viewsMenu = null;
 initializeGoogleSyncControls();
 initializeUpdateNotice();
 initializeFigurePreview();
@@ -590,12 +649,14 @@ async function restoreDashboardPreferences() {
     restoreViewProperties(),
     restoreLabelGroupOrder()
   ]);
-  applyViewSettings();
+  await restoreSavedViews();
+  applyActiveView();
 }
 
 function renderPreferenceControls() {
   renderViewButton();
   renderSortMenu();
+  filterBar.render();
 }
 
 function saveDashboardPreference(key, value, description) {
@@ -701,26 +762,114 @@ async function sortByProperty(propertyId, direction, kind = "value") {
   await refreshRecords();
 }
 
-// Loads the current view's sort and grouping into the working state.
-function applyViewSettings() {
-  const settings = state.viewSettings[state.paperView] || normalizeViewSettings({}, state.paperView);
+// Loads the open view's layout, sort, grouping, properties and filters into the working state.
+function applyActiveView() {
+  const view = getActiveView();
+  if (!view) return;
+  state.paperView = view.type;
+  state.viewProperties = { ...state.viewProperties, [view.type]: view.properties };
+  const settings = view.settings;
   state.sort = settings.sort;
   state.sortDirection = settings.sortDirection;
   state.paperGroupMode = settings.groupMode;
   state.boardOrganizeBy = settings.organizeBy || PAPER_GROUP_MODE.LABEL;
+  state.viewFilters = view.filters;
+  dropUnavailableLabelGrouping();
+}
+
+function getActiveView() {
+  return state.savedViews.find((view) => view.id === state.activeViewId) || null;
+}
+
+// Fills in a view's settings, properties and filters for its layout type.
+function normalizeSavedView(view) {
+  return {
+    ...view,
+    settings: normalizeViewSettings(view.settings, view.type),
+    properties: normalizePaperViewProperties({ [view.type]: view.properties })[view.type],
+    filters: normalizeViewFilters(view.filters, getPaperPropertyFilterType)
+  };
+}
+
+async function restoreSavedViews() {
+  const stored = await chrome.storage.local.get([SAVED_VIEWS_STORAGE_KEY, ACTIVE_VIEW_STORAGE_KEY]);
+  let value = stored[SAVED_VIEWS_STORAGE_KEY];
+  const firstRun = !Array.isArray(value?.views) || !value.views.length;
+  if (firstRun) {
+    // The three layouts become three pinned views with their current settings.
+    value = createDefaultSavedViews({ viewSettings: state.viewSettings, viewProperties: state.viewProperties });
+  }
+  state.savedViews = normalizeSavedViews(value, normalizeSavedView).views;
+  state.activeViewId = resolveActiveViewId(state.savedViews, stored[ACTIVE_VIEW_STORAGE_KEY], state.paperView);
+  if (firstRun) persistSavedViews();
+}
+
+let lastSavedViewsJson = "";
+function persistSavedViews() {
+  const value = { views: state.savedViews };
+  lastSavedViewsJson = JSON.stringify(value);
+  saveDashboardPreference(SAVED_VIEWS_STORAGE_KEY, value, "saved views");
+}
+
+// Changes save into the open view as they happen, like Notion.
+function updateActiveView(changes) {
+  state.savedViews = state.savedViews.map((view) => view.id === state.activeViewId ? { ...view, ...changes } : view);
+  persistSavedViews();
+}
+
+// Views changed on another device (through sync) or in another dashboard.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !Object.hasOwn(changes, SAVED_VIEWS_STORAGE_KEY)) return;
+  const value = changes[SAVED_VIEWS_STORAGE_KEY].newValue;
+  if (JSON.stringify(value) === lastSavedViewsJson) return;
+  const views = normalizeSavedViews(value, normalizeSavedView).views;
+  if (!views.length) return;
+  state.savedViews = views;
+  state.activeViewId = resolveActiveViewId(views, state.activeViewId, state.paperView);
+  applyActiveView();
+  renderAfterViewChange();
+});
+
+function renderAfterViewChange() {
+  renderViewButton();
+  renderSortMenu();
+  filterBar.render();
+  viewsMenu?.render();
+  refreshRecords().catch((error) => {
+    console.debug("[Paper Toaster] Could not refresh the dashboard view", error);
+  });
+}
+
+// A grouping (or board organization) by a column that was deleted or turned
+// into text falls back to the original Label column.
+function dropUnavailableLabelGrouping() {
+  const available = new Set(getGroupOptions().map((option) => option.id));
+  let changed = false;
+  if (isLabelGroupMode(state.paperGroupMode) && !available.has(state.paperGroupMode)) {
+    state.paperGroupMode = PAPER_GROUP_MODE.LABEL;
+    changed = true;
+  }
+  if (!available.has(state.boardOrganizeBy)) {
+    state.boardOrganizeBy = PAPER_GROUP_MODE.LABEL;
+    changed = true;
+  }
+  if (getPaperColorSort(state.sort) === null && String(state.sort || "").startsWith(PAPER_COLOR_SORT_PREFIX)) {
+    state.sort = "latestThread";
+    state.sortDirection = SORT_CONFIG.latestThread.sortDirection;
+    changed = true;
+  }
+  return changed;
 }
 
 function saveViewSettings() {
-  state.viewSettings = {
-    ...state.viewSettings,
-    [state.paperView]: {
+  updateActiveView({
+    settings: {
       sort: state.sort,
       sortDirection: state.sortDirection,
       groupMode: state.paperGroupMode,
       ...(state.paperView === PAPER_VIEW.CARDS ? { organizeBy: state.boardOrganizeBy } : {})
     }
-  };
-  saveDashboardPreference(PAPER_VIEW_SETTINGS_STORAGE_KEY, state.viewSettings, "view sort and grouping");
+  });
 }
 
 async function restorePaperView() {
@@ -785,9 +934,10 @@ async function refreshRecords() {
   state.openPaperUrls = getOpenTabUrls(tabs);
   const displayablePapers = allPapers.filter(isDisplayablePaper);
   state.hasLocalPapers = displayablePapers.length > 0 || allComparisons.length > 0;
-  state.papers = filterDashboardPapers(displayablePapers, state.query);
+  state.searchedPapers = filterDashboardPapers(displayablePapers, state.query);
   state.comparisonMessageCountByDocumentKey = countComparisonMessagesByDocument(allComparisons);
-  state.comparisons = filterDashboardComparisons(allComparisons, state.query);
+  state.searchedComparisons = filterDashboardComparisons(allComparisons, state.query);
+  applyViewFilters();
   renderPapers();
   renderSummary();
   enrichDashboardPapers(displayablePapers);
@@ -795,8 +945,124 @@ async function refreshRecords() {
 
 const METADATA_PROPERTY_IDS = ["authors", "year", "venue", "citations"];
 
+// Whether the open view shows a property, or filters by it (so its data has to load).
 function isCurrentViewPropertyVisible(propertyId) {
-  return isPaperPropertyVisible(state.viewProperties[state.paperView] || [], propertyId);
+  return isPaperPropertyVisible(state.viewProperties[state.paperView] || [], propertyId) ||
+    getFilteredPropertyIds(state.viewFilters).has(propertyId);
+}
+
+function getFilteredPropertyIds(filters) {
+  const ids = new Set();
+  const visit = (item) => {
+    if (!item) return;
+    if (item.type === "group") item.items.forEach(visit);
+    else ids.add(item.property);
+  };
+  (filters?.conditions || []).forEach(visit);
+  visit(filters?.advanced);
+  return ids;
+}
+
+// The open view's filters narrow the searched papers and comparisons.
+function applyViewFilters() {
+  if (!hasFilters(state.viewFilters)) {
+    state.papers = state.searchedPapers;
+    state.comparisons = state.searchedComparisons;
+    return;
+  }
+  const now = Date.now();
+  state.papers = state.searchedPapers.filter((paper) => matchesViewFilters(
+    state.viewFilters,
+    (propertyId) => getPaperFilterValue(paper, propertyId),
+    getPaperPropertyFilterType,
+    now
+  ));
+  state.comparisons = state.searchedComparisons.filter((comparison) => matchesViewFilters(
+    state.viewFilters,
+    (propertyId) => getComparisonFilterValue(comparison, propertyId),
+    getPaperPropertyFilterType,
+    now
+  ));
+}
+
+// A paper's value for a filter, as the property shows it.
+function getPaperFilterValue(paper, propertyId) {
+  const definition = getPaperPropertyDefinition(propertyId);
+  const preview = state.previews.get(paper.documentKey);
+  const metadata = preview?.metadata;
+  if (definition?.columnId) {
+    if (definition.columnType === LABEL_COLUMN_TYPE.CHECKBOX) return getPaperCheckbox(paper, definition.columnId);
+    if (definition.columnType === LABEL_COLUMN_TYPE.TEXT) return getPaperText(paper, definition.columnId);
+    return getPaperLabels(paper, definition.columnId);
+  }
+  switch (propertyId) {
+    case "star": return Boolean(paper.isStarred);
+    case "figure": return preview?.figure?.status === PAPER_FIGURE_STATUS.OK;
+    case "title": return paper.title || "";
+    case "authors": return (metadata?.authors || []).filter(Boolean).join(", ");
+    case "year": return Number(metadata?.year) || null;
+    case "venue": return abbreviateVenue(metadata?.venue) || "";
+    case "citations": return Number.isFinite(metadata?.citationCount) ? metadata.citationCount : null;
+    case "shortNote": return paper.shortNote || "";
+    case "savedAsk": return preview?.savedAsk || "";
+    case "messages": return (Number(paper.messageCount) || 0) + (state.comparisonMessageCountByDocumentKey.get(paper.documentKey) || 0);
+    case "added": return Number(paper.parsedAt) || null;
+    case "openTab": return state.openPaperUrls.has(normalizeDocumentUrl(paper.canonicalUrl));
+    default: return null;
+  }
+}
+
+// Comparisons have a title, star, date and messages; other properties read as empty.
+function getComparisonFilterValue(comparison, propertyId) {
+  switch (propertyId) {
+    case "title": return comparison.title || "";
+    case "star": return Boolean(comparison.isStarred);
+    case "added": return Number(comparison.createdAt) || null;
+    case "messages": return Number(comparison.messageCount) || 0;
+    case "openTab": return false;
+    case "figure": return false;
+    default: {
+      const type = getPaperPropertyFilterType(propertyId);
+      if (type === FILTER_TYPE.MULTI_SELECT) return [];
+      if (type === FILTER_TYPE.TEXT) return "";
+      return null;
+    }
+  }
+}
+
+// Every property in the order the properties menu lists them.
+function getFilterProperties() {
+  return getPaperPropertyDefinitions()
+    .filter((definition) => isPaperPropertyAvailable(definition.id, state.libraryView) || definition.id === "star")
+    .map((definition) => ({
+      id: definition.id,
+      label: definition.label,
+      type: getPaperPropertyFilterType(definition.id),
+      // Label checkbox columns can be unset; Star and isOpen are on or off.
+      tristate: Boolean(definition.columnId)
+    }))
+    .filter((property) => property.type);
+}
+
+function getFilterPropertyOptions(propertyId) {
+  const definition = getPaperPropertyDefinition(propertyId);
+  if (!definition?.columnId) return [];
+  return getPaperLabelOptions(state.searchedPapers.length ? state.searchedPapers : state.papers, {
+    columnId: definition.columnId,
+    settings: state.labelSettings
+  });
+}
+
+function setViewFilters(filters) {
+  const neededMetadata = METADATA_PROPERTY_IDS.some(isCurrentViewPropertyVisible) || isCurrentViewPropertyVisible("figure");
+  state.viewFilters = normalizeViewFilters(filters, getPaperPropertyFilterType);
+  updateActiveView({ filters: state.viewFilters });
+  filterBar.render();
+  applyViewFilters();
+  renderPapers();
+  renderSummary();
+  // Filtering by a property loads its data, as showing it would.
+  if (!neededMetadata) enrichDashboardPapers(state.searchedPapers);
 }
 
 // Fills in Figure 1 covers and bibliographic metadata in the background for
@@ -840,7 +1106,10 @@ function scheduleEnrichedRender() {
       scheduleEnrichedRender();
       return;
     }
+    // Filters on metadata see the values that just arrived.
+    applyViewFilters();
     renderPapers();
+    renderSummary();
   }, 400);
 }
 
@@ -901,6 +1170,10 @@ function renderPapers() {
     onAddLabelColumn: (name, options) => addLabelColumn(name, options),
     onRenameLabelColumn: renameLabelColumn,
     onDeleteLabelColumn: deleteLabelColumn,
+    onSetLabelColumnType: (columnId, type) => setLabelColumnType(columnId, type).catch((error) => {
+      console.debug("[Paper Toaster] Could not change column type", error);
+    }),
+    onChangePaperColumnValues: changePaperColumnValues,
     boardOrganizeBy: state.boardOrganizeBy,
     onUpdatePaperShortNote: updatePaperShortNote,
     onUpdateViewProperties: updateViewProperties,
@@ -1088,14 +1361,23 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local" || !Object.hasOwn(changes, LABEL_COLUMNS_STORAGE_KEY)) return;
   state.labelSettings = normalizeLabelColumns(changes[LABEL_COLUMNS_STORAGE_KEY].newValue);
   setPaperLabelColumns(state.labelSettings.columns);
-  state.viewProperties = normalizePaperViewProperties(state.viewProperties);
-  if (state.paperGroupMode.startsWith("label:") &&
-      !state.labelSettings.columns.some((column) => `label:${column.id}` === state.paperGroupMode)) {
-    state.paperGroupMode = PAPER_GROUP_MODE.LABEL;
-  }
+  renormalizeSavedViews();
+  dropUnavailableLabelGrouping();
   renderSortMenu();
+  filterBar.render();
+  applyViewFilters();
   renderPapers();
 });
+
+// After label columns change, views drop deleted columns and refit filters to column types.
+function renormalizeSavedViews() {
+  state.savedViews = state.savedViews.map(normalizeSavedView);
+  const view = getActiveView();
+  if (view) {
+    state.viewProperties = { ...state.viewProperties, [view.type]: view.properties };
+    state.viewFilters = view.filters;
+  }
+}
 
 async function saveLabelSettings(settings) {
   state.labelSettings = await writeLabelColumns(settings);
@@ -1122,6 +1404,42 @@ async function applyPaperLabelChange(paper, columnId, labels) {
   await setLibraryPaperLabels(paper.documentKey, columnId, next, paper);
   notifyPaperActivityChanged(paper.documentKey);
   await refreshRecords();
+}
+
+// Checkbox and text values are stored as given, without label colors.
+function changePaperColumnValues(paper, columnId, values) {
+  labelChangeChain = labelChangeChain
+    .catch(() => {})
+    .then(async () => {
+      await setLibraryPaperColumnValues(paper.documentKey, columnId, values, paper);
+      notifyPaperActivityChanged(paper.documentKey);
+      await refreshRecords();
+    });
+  return labelChangeChain;
+}
+
+// Like Notion's property type switch. Papers keep what they stored, so a
+// column switched back shows its old values; only text turned into labels is
+// rewritten, split on commas into labels.
+async function setLabelColumnType(columnId, type) {
+  const nextType = normalizeLabelColumnType(type);
+  const previousType = getLabelColumnType(state.labelSettings, columnId);
+  if (columnId === "label" || nextType === previousType) return;
+  let settings = {
+    ...state.labelSettings,
+    columns: state.labelSettings.columns.map((column) => column.id === columnId ? { ...column, type: nextType } : column)
+  };
+  if (previousType === LABEL_COLUMN_TYPE.TEXT && nextType === LABEL_COLUMN_TYPE.LABELS) {
+    const changed = await splitLibraryColumnTextIntoLabels(columnId);
+    changed.forEach(notifyPaperActivityChanged);
+    await refreshRecords();
+    const labels = [...new Set(state.papers.flatMap((paper) => getPaperLabels(paper, columnId)))];
+    settings = withTonesForNewLabels(settings, columnId, labels, []);
+  }
+  await saveLabelSettings(settings);
+  if (dropUnavailableLabelGrouping()) saveViewSettings();
+  renderSortMenu();
+  renderPapers();
 }
 
 async function renameLabel(columnId, from, to) {
@@ -1184,8 +1502,8 @@ async function deleteLabelColumn(columnId) {
   const colors = { ...state.labelSettings.colors };
   delete colors[columnId];
   await saveLabelSettings({ columns: state.labelSettings.columns.filter((item) => item.id !== columnId), colors });
-  state.viewProperties = normalizePaperViewProperties(state.viewProperties);
-  saveDashboardPreference(PAPER_VIEW_PROPERTIES_STORAGE_KEY, state.viewProperties, "view properties");
+  renormalizeSavedViews();
+  persistSavedViews();
   if (state.paperGroupMode === `label:${columnId}` || state.boardOrganizeBy === `label:${columnId}`) {
     if (state.paperGroupMode === `label:${columnId}`) state.paperGroupMode = PAPER_GROUP_MODE.LABEL;
     if (state.boardOrganizeBy === `label:${columnId}`) state.boardOrganizeBy = PAPER_GROUP_MODE.LABEL;
@@ -1210,7 +1528,7 @@ async function updatePaperShortNote(paper, shortNote) {
 function updateViewProperties(view, properties) {
   const showedFigure = isCurrentViewPropertyVisible("figure");
   state.viewProperties = normalizePaperViewProperties({ ...state.viewProperties, [view]: properties });
-  saveDashboardPreference(PAPER_VIEW_PROPERTIES_STORAGE_KEY, state.viewProperties, "view properties");
+  if (view === state.paperView) updateActiveView({ properties: state.viewProperties[view] });
   if (!showedFigure && isCurrentViewPropertyVisible("figure")) {
     // Covers are only loaded while a view shows them.
     refreshRecords();
@@ -1220,17 +1538,91 @@ function updateViewProperties(view, properties) {
   enrichDashboardPapers(state.papers);
 }
 
-async function selectPaperView(view) {
+async function selectSavedView(viewId) {
   setGroupMenuOpen(false);
-  if (view === state.paperView) {
+  setSortMenuOpen(false);
+  if (viewId === state.activeViewId || !state.savedViews.some((view) => view.id === viewId)) {
     return;
   }
-  state.paperView = normalizePaperView(view);
-  saveDashboardPreference(PAPER_VIEW_STORAGE_KEY, state.paperView, "view");
-  applyViewSettings();
+  state.activeViewId = viewId;
+  saveDashboardPreference(ACTIVE_VIEW_STORAGE_KEY, viewId, "open view");
+  applyActiveView();
+  renderAfterViewChange();
+}
+
+// A new view starts from its layout's defaults, pinned while there is room.
+function createSavedView(type, source = null) {
+  const view = normalizeSavedView({
+    id: createViewId(),
+    name: source ? normalizeViewName(`${source.name} copy`) : getNextViewName(state.savedViews, type),
+    type,
+    pinned: countPinnedViews(state.savedViews) < MAX_PINNED_VIEWS,
+    settings: source ? JSON.parse(JSON.stringify(source.settings)) : {},
+    properties: source ? JSON.parse(JSON.stringify(source.properties)) : [],
+    filters: source ? JSON.parse(JSON.stringify(source.filters)) : createEmptyFilters()
+  });
+  const index = source ? state.savedViews.findIndex((item) => item.id === source.id) + 1 : state.savedViews.length;
+  state.savedViews = [...state.savedViews.slice(0, index), view, ...state.savedViews.slice(index)];
+  persistSavedViews();
+  selectSavedView(view.id);
   renderViewButton();
-  renderSortMenu();
-  await refreshRecords();
+  return view.id;
+}
+
+const viewActions = {
+  select: (viewId) => selectSavedView(viewId),
+  create: (type) => createSavedView(type),
+  duplicate: (viewId) => {
+    const source = state.savedViews.find((view) => view.id === viewId);
+    return source ? createSavedView(source.type, source) : "";
+  },
+  rename: (viewId, name) => {
+    const nextName = normalizeViewName(name);
+    if (!nextName) return;
+    state.savedViews = state.savedViews.map((view) => view.id === viewId ? { ...view, name: nextName } : view);
+    persistSavedViews();
+    renderViewButton();
+  },
+  remove: (viewId) => {
+    const view = state.savedViews.find((item) => item.id === viewId);
+    if (!view || state.savedViews.length <= 1) return;
+    if (!window.confirm(`Delete the "${view.name}" view?`)) return;
+    state.savedViews = state.savedViews.filter((item) => item.id !== viewId);
+    persistSavedViews();
+    if (state.activeViewId === viewId) {
+      selectSavedView(resolveActiveViewId(state.savedViews, ""));
+      return;
+    }
+    renderViewButton();
+  },
+  togglePin: (viewId) => {
+    if (!canPinView(state.savedViews, viewId)) return;
+    state.savedViews = state.savedViews.map((view) => view.id === viewId ? { ...view, pinned: !view.pinned } : view);
+    persistSavedViews();
+    renderViewButton();
+  },
+  reorder: (viewId, index) => {
+    state.savedViews = moveView(state.savedViews, viewId, index);
+    persistSavedViews();
+    renderViewButton();
+  },
+  // Renaming from a segment's right-click opens the views menu with that name ready to edit.
+  startRename: (viewId) => openSavedViewsMenu(viewId)
+};
+
+function openSavedViewsMenu(renameViewId = "") {
+  if (viewsMenu?.isOpen()) viewsMenu.close();
+  const anchor = elements.paperViewSwitch.querySelector(".paper-view-switch-more");
+  if (!anchor) return;
+  setSortMenuOpen(false);
+  setGroupMenuOpen(false);
+  viewsMenu = openViewsMenu({
+    anchor,
+    getViews: () => state.savedViews,
+    getActiveViewId: () => state.activeViewId,
+    actions: viewActions,
+    renameViewId
+  });
 }
 
 async function renamePaperGroup(oldGroup, newGroup) {
@@ -1317,29 +1709,21 @@ function renderSortMenu() {
 }
 
 // The three views as a centered segmented control.
+// Pinned views, the open view while it is not pinned, and the views menu button.
 function renderViewButton() {
-  elements.paperViewSwitch.replaceChildren(...PAPER_VIEW_OPTIONS.map((option) => {
-    const active = option.id === state.paperView;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "paper-view-switch-option";
-    button.classList.toggle("active", active);
-    button.setAttribute("role", "radio");
-    button.setAttribute("aria-checked", String(active));
-    const icon = document.createElement("span");
-    icon.className = "icon-mask paper-view-icon";
-    icon.dataset.view = option.id;
-    icon.setAttribute("aria-hidden", "true");
-    const label = document.createElement("span");
-    label.textContent = option.label;
-    button.append(icon, label);
-    button.addEventListener("click", () => {
-      selectPaperView(option.id).catch((error) => {
-        console.debug("[Paper Toaster] Could not switch dashboard view", error);
-      });
-    });
-    return button;
-  }));
+  renderViewSwitch(elements.paperViewSwitch, {
+    views: state.savedViews,
+    activeViewId: state.activeViewId,
+    actions: viewActions,
+    onOpenMenu: () => {
+      if (viewsMenu?.isOpen()) {
+        viewsMenu.close();
+        return;
+      }
+      openSavedViewsMenu();
+    }
+  });
+  viewsMenu?.render();
 }
 
 async function handlePapersDeleted(selection) {
@@ -1430,7 +1814,8 @@ function filterDashboardPapers(papers, query) {
     paper.canonicalUrl,
     paper.domain,
     paper.group,
-    paper.shortNote
+    paper.shortNote,
+    ...state.labelSettings.columns.map((column) => getPaperColumnDisplayValue(paper, column.id, column.type))
   ].some((value) => String(value || "").toLowerCase().includes(normalizedQuery)));
 }
 

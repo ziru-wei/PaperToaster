@@ -1,3 +1,5 @@
+import { FILTER_TYPE } from "./view-filters.js";
+
 // "cards" stays the stored id of the board view so saved preferences carry over.
 export const PAPER_VIEW = {
   CARDS: "cards",
@@ -58,23 +60,30 @@ export const PAPER_PROPERTY_BY_ID = new Map(PAPER_PROPERTIES.map((property) => [
 export const LABEL_PROPERTY_PREFIX = "labels:";
 let labelColumnProperties = [];
 
+const LABEL_COLUMN_TYPE_ICONS = { labels: "tag", checkbox: "square-check", text: "text" };
+
 export function setPaperLabelColumns(columns = []) {
   const original = PAPER_PROPERTY_BY_ID.get("label");
   const originalColumn = columns.find((column) => column.id === "label");
   original.label = originalColumn?.name || "Label";
   original.columnId = "label";
+  original.columnType = "labels";
   labelColumnProperties = columns
     .filter((column) => column.id !== "label")
-    .map((column) => ({
-      id: `${LABEL_PROPERTY_PREFIX}${column.id}`,
-      columnId: column.id,
-      label: column.name,
-      icon: "tag",
-      width: 140,
-      minWidth: 40,
-      options: ["iconOnly"],
-      sortType: "text"
-    }));
+    .map((column) => {
+      const columnType = column.type || "labels";
+      return {
+        id: `${LABEL_PROPERTY_PREFIX}${column.id}`,
+        columnId: column.id,
+        columnType,
+        label: column.name,
+        icon: LABEL_COLUMN_TYPE_ICONS[columnType] || "tag",
+        width: columnType === "checkbox" ? 96 : columnType === "text" ? 200 : 140,
+        minWidth: 40,
+        options: columnType === "text" ? ["iconOnly", "wrap"] : ["iconOnly"],
+        sortType: "text"
+      };
+    });
 }
 
 export function getPaperPropertyDefinitions() {
@@ -84,6 +93,37 @@ export function getPaperPropertyDefinitions() {
 
 export function getPaperPropertyDefinition(propertyId) {
   return PAPER_PROPERTY_BY_ID.get(propertyId) || labelColumnProperties.find((property) => property.id === propertyId) || null;
+}
+
+// How each property filters, like Notion's property types.
+const PAPER_PROPERTY_FILTER_TYPES = {
+  star: FILTER_TYPE.CHECKBOX,
+  figure: FILTER_TYPE.FILES,
+  title: FILTER_TYPE.TEXT,
+  authors: FILTER_TYPE.TEXT,
+  year: FILTER_TYPE.NUMBER,
+  venue: FILTER_TYPE.TEXT,
+  citations: FILTER_TYPE.NUMBER,
+  shortNote: FILTER_TYPE.TEXT,
+  label: FILTER_TYPE.MULTI_SELECT,
+  savedAsk: FILTER_TYPE.TEXT,
+  messages: FILTER_TYPE.NUMBER,
+  added: FILTER_TYPE.DATE,
+  openTab: FILTER_TYPE.CHECKBOX
+};
+
+const LABEL_COLUMN_FILTER_TYPES = {
+  labels: FILTER_TYPE.MULTI_SELECT,
+  checkbox: FILTER_TYPE.CHECKBOX,
+  text: FILTER_TYPE.TEXT
+};
+
+// The filter type of a property, or null when it no longer exists.
+export function getPaperPropertyFilterType(propertyId) {
+  const definition = getPaperPropertyDefinition(propertyId);
+  if (!definition) return null;
+  if (definition.columnId) return LABEL_COLUMN_FILTER_TYPES[definition.columnType] || FILTER_TYPE.MULTI_SELECT;
+  return PAPER_PROPERTY_FILTER_TYPES[definition.id] || null;
 }
 
 // The label column a property shows, or "" for other properties.
@@ -184,7 +224,8 @@ export const PAPER_COLOR_SORT_PREFIX = "color:";
 export function getPaperColorSort(sortId) {
   const id = String(sortId || "").startsWith(PAPER_COLOR_SORT_PREFIX) ? sortId.slice(PAPER_COLOR_SORT_PREFIX.length) : "";
   const definition = getPaperPropertyDefinition(id);
-  return definition?.columnId ? definition : null;
+  // Only multi-label columns have colors to sort by.
+  return definition?.columnId && definition.columnType === "labels" ? definition : null;
 }
 
 export function getPaperPropertySort(sortId) {

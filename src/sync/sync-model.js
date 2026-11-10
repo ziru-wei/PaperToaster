@@ -19,7 +19,7 @@ export const SETTINGS_KEYS = [
   "dashboardPaperSort", "dashboardPaperGroupMode",
   "dashboardPaperMessageRingsVisible", "dashboardPaperLabelGroupOrder",
   "dashboardPaperSortDirection", "dashboardPaperView", "dashboardPaperViewProperties",
-  "dashboardPaperViewSettings", "paperLabelColumnsV1",
+  "dashboardPaperViewSettings", "paperLabelColumnsV1", "dashboardSavedViewsV1",
   // Legacy keys stay accepted so replicas written by earlier builds still validate.
   "dashboardPaperListColumns"
 ];
