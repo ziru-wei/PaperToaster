@@ -40,8 +40,14 @@ import { createQuestionScrollScheduler, scrollToConversationMessagePair } from "
 import { getHistoricalAssistantMessageIndexes } from "../conversation/message-state.js";
 import { deleteLocalAgentSession, queueLocalAgentSessionDeletion, flushPendingLocalAgentSessionDeletes } from "../ai/local-agent-session-client.js";
 
+// With `notebookElement`, the notebook (saved Q&A and the paper's notes) has
+// a home of its own: it renders there while the chat keeps rendering in
+// `threadElement`, so the two can be on screen together. Without it they take
+// turns in `threadElement`.
 export function createConversationPanelController({
   threadElement,
+  notebookElement = null,
+  onRevealChat,
   threadArchiveButton,
   threadWheelElement,
   scrollToLatest,
@@ -73,6 +79,10 @@ export function createConversationPanelController({
   let pendingPaperShortNote = null;
   let savedQaPerPaperLimit = 20;
   const scheduleNewQuestionAtTop = createQuestionScrollScheduler(threadElement);
+  const savedTarget = notebookElement || threadElement;
+  const separateNotebook = Boolean(notebookElement);
+  // Whether the chat is drawn now: always with a separate notebook.
+  const isChatRendered = () => separateNotebook || !savedViewActive;
   let allAssistantResponsesExpanded = false;
   const collapsedAssistantResponsesByThread = new Map();
 
@@ -86,31 +96,34 @@ export function createConversationPanelController({
     onDeleteThread: deleteThread,
     onDiagnostic
   });
+  const selectionHosts = separateNotebook ? [threadElement, notebookElement] : [threadElement];
   document.addEventListener("pointerdown", (event) => {
-    collapseOpenConversationSelections(threadElement, event.target.closest(".conversation-selection"));
+    selectionHosts.forEach((host) => collapseOpenConversationSelections(host, event.target.closest(".conversation-selection")));
   }, true);
   window.addEventListener("blur", () => {
-    collapseOpenConversationSelections(threadElement);
+    selectionHosts.forEach((host) => collapseOpenConversationSelections(host));
   });
   window.addEventListener("pagehide", () => {
     flushPaperNoteSaves().catch((error) => {
       onDiagnostic?.(`Paper note save failed: ${error.message || String(error)}`);
     });
   });
-  threadElement.addEventListener("click", (event) => {
-    const quote = event.target.closest(".conversation-selection");
-    if (quote) {
-      toggleConversationSelection(threadElement, quote);
-    }
-  });
-  threadElement.addEventListener("keydown", (event) => {
-    const quote = event.target.closest(".conversation-selection");
-    if (!quote || (event.key !== "Enter" && event.key !== " ")) {
-      return;
-    }
+  selectionHosts.forEach((host) => {
+    host.addEventListener("click", (event) => {
+      const quote = event.target.closest(".conversation-selection");
+      if (quote) {
+        toggleConversationSelection(host, quote);
+      }
+    });
+    host.addEventListener("keydown", (event) => {
+      const quote = event.target.closest(".conversation-selection");
+      if (!quote || (event.key !== "Enter" && event.key !== " ")) {
+        return;
+      }
 
-    event.preventDefault();
-    toggleConversationSelection(threadElement, quote);
+      event.preventDefault();
+      toggleConversationSelection(host, quote);
+    });
   });
 
   async function setDocumentUrl(url, options = {}) {
@@ -340,7 +353,7 @@ export function createConversationPanelController({
       return result;
     }
     applyThread(await getStoredChatThreadById(threadUrl, activeThreadId));
-    if (!savedViewActive) {
+    if (isChatRendered()) {
       render({ scrollToBottom: false });
     }
     if (nextSaved) onMessageSaved?.();
@@ -1034,7 +1047,7 @@ export function createConversationPanelController({
     }
 
     paperShortNote = shortNote;
-    updateRenderedPaperShortNote(threadElement, shortNote);
+    updateRenderedPaperShortNote(savedTarget, shortNote);
   }
 
   async function jumpToSavedQuestionAnswerUnit(unit) {
@@ -1061,11 +1074,17 @@ export function createConversationPanelController({
       await refreshThreadList(requestId);
     }
 
-    savedViewActive = false;
-    savedQuestionAnswerUnits = [];
-    savedCollapsedUnitKeys = new Set();
-    savedQaCollapseInitialized = false;
-    render();
+    if (separateNotebook) {
+      // The notebook stays; the chat comes into view at that exchange.
+      render({ scrollToBottom: false });
+      onRevealChat?.();
+    } else {
+      savedViewActive = false;
+      savedQuestionAnswerUnits = [];
+      savedCollapsedUnitKeys = new Set();
+      savedQaCollapseInitialized = false;
+      render();
+    }
     onChange?.();
     scrollToConversationMessagePair({
       userMessageIndex: unit.userMessageIndex,
@@ -1091,9 +1110,12 @@ export function createConversationPanelController({
 
   function render({ scrollToBottom = true } = {}) {
     syncThreadArchiveButtonVisibility();
-    if (savedViewActive) {
+    // Someone typing in the notebook keeps their caret: a chat update leaves
+    // the notebook as it is until they are done.
+    const notebookBusy = separateNotebook && notebookElement.contains(document.activeElement);
+    if (savedViewActive && !notebookBusy) {
       captureSavedCollapseState();
-      renderSavedQuestionAnswerUnits(threadElement, savedQuestionAnswerUnits, {
+      renderSavedQuestionAnswerUnits(savedTarget, savedQuestionAnswerUnits, {
         userNoteDocument: paperUserNoteDocument,
         onUserNoteChange: updatePaperUserNote,
         onUserNoteCommit: (noteDocument) => {
@@ -1122,8 +1144,12 @@ export function createConversationPanelController({
         onRemoveSavedAnswerCircle: removeSavedAnswerCircle,
         onRemoveSavedAnswerHiddenText: removeSavedAnswerHiddenText
       });
-      scrollToLatest.hide();
-      return;
+      if (!separateNotebook) {
+        scrollToLatest.hide();
+        return;
+      }
+    } else if (separateNotebook && !savedViewActive) {
+      notebookElement.replaceChildren();
     }
 
     renderConversationMessages(threadElement, messages, {
@@ -1187,7 +1213,7 @@ export function createConversationPanelController({
   }
 
   function syncThreadArchiveButtonVisibility() {
-    const shouldShow = Boolean(threadUrl) && !savedViewActive && hasMultipleSinglePaperThreads();
+    const shouldShow = Boolean(threadUrl) && isChatRendered() && hasMultipleSinglePaperThreads();
     threadArchiveButton.hidden = !shouldShow;
     if (!shouldShow) {
       threadWheel.close();
@@ -1207,7 +1233,7 @@ export function createConversationPanelController({
   }
 
   function hasScrollableMessages() {
-    return !savedViewActive && messages.length > 0;
+    return isChatRendered() && messages.length > 0;
   }
 
   function getAssistantMessageIndexes() {
@@ -1290,11 +1316,11 @@ export function createConversationPanelController({
   }
 
   function captureSavedCollapseState() {
-    if (!savedViewActive || !threadElement.classList.contains("saved-qa-thread")) {
+    if (!savedViewActive || !savedTarget.classList.contains("saved-qa-thread")) {
       return;
     }
 
-    savedCollapsedUnitKeys = getSavedQuestionAnswerCollapsedUnitKeys(threadElement);
+    savedCollapsedUnitKeys = getSavedQuestionAnswerCollapsedUnitKeys(savedTarget);
   }
 
   return {

@@ -56,17 +56,18 @@
 .paper-group-pill:only-child { flex-shrink: 1; }
 
 /* Checkbox columns: a check or a cross, after the column name on cards. */
-.paper-group-button.paper-checkbox-button { gap: 4px; padding: 0 6px 0 7px; border-radius: 999px; color: #6f6f6f; background: rgba(232, 232, 232, 0.6); cursor: pointer; }
-.paper-group-button.paper-checkbox-button:hover { background: rgba(213, 213, 213, 0.72); }
+/* Checkbox columns, Notion style: a small square box; blue with a white
+   check when yes, gray with a white cross when no, an empty box when not set. */
+.paper-group-button.paper-checkbox-button { gap: 5px; height: 18px; border-radius: 4px; padding: 0 3px; color: #6f6f6f; background: transparent; cursor: pointer; }
+.paper-group-button.paper-checkbox-button:hover { background: rgba(55, 53, 47, 0.06); }
 .paper-group-button.paper-checkbox-button:disabled { cursor: progress; }
 .paper-checkbox-name { overflow: hidden; font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
-.paper-checkbox-mark { width: 11px; height: 11px; flex: none; background: currentColor; mask: url("../assets/icons/check.svg") center / contain no-repeat; -webkit-mask: url("../assets/icons/check.svg") center / contain no-repeat; }
-.paper-group-button.paper-checkbox-button.yes .paper-checkbox-mark { color: #3d7a4a; }
-.paper-group-button.paper-checkbox-button.no .paper-checkbox-mark { color: #a3463c; mask-image: url("../assets/icons/close.svg"); -webkit-mask-image: url("../assets/icons/close.svg"); }
-/* Not set: an empty box, faint until hovered. */
-.paper-group-button.paper-checkbox-button.unset { width: 18px; padding: 0; background: transparent; }
-.paper-group-button.paper-checkbox-button.unset .paper-checkbox-mark { width: 11px; height: 11px; border: 1.25px solid #b8b8b8; border-radius: 3px; background: transparent; mask: none; -webkit-mask: none; }
-.paper-group-button.paper-checkbox-button.unset:hover .paper-checkbox-mark { border-color: #7a7a7a; }
+.paper-checkbox-mark { width: 14px; height: 14px; flex: none; box-sizing: border-box; border: 1.5px solid rgba(55, 53, 47, 0.32); border-radius: 3px; background: #fff; }
+/* Checked: a black square with a bold white check, like Notion. */
+.paper-group-button.paper-checkbox-button.yes .paper-checkbox-mark { border: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 10px no-repeat, #2f2f2f; }
+.paper-group-button.paper-checkbox-button.no .paper-checkbox-mark { border: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center / 8px no-repeat, #a3a3a3; }
+.paper-group-button.paper-checkbox-button.unset { width: 20px; padding: 0; justify-content: center; }
+.paper-group-button.paper-checkbox-button.unset:hover .paper-checkbox-mark { border-color: rgba(55, 53, 47, 0.55); }
 .paper-group-button.paper-checkbox-button.unset .paper-checkbox-name { display: none; }
 
 /* Text columns in the side panel. */
@@ -195,3 +196,22 @@
 .paper-group-delete-label { justify-self: start; border: 0; border-radius: 4px; padding: 2px 6px; color: #a3463c; background: transparent; font: inherit; font-size: 11px; cursor: pointer; }
 .paper-group-delete-label:hover { background: rgba(163, 70, 60, 0.08); }
 .paper-group-create { gap: 6px; color: #6f6f6f; font-size: 11px; }
+
+
+/* A read-only Notion-style checkbox (the dashboard's isMap column). */
+.notion-checkbox {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  box-sizing: border-box;
+  border: 1.5px solid rgba(55, 53, 47, 0.32);
+  border-radius: 3px;
+  background: #fff;
+  vertical-align: middle;
+}
+
+.notion-checkbox.checked {
+  border: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 10px no-repeat, #2f2f2f;
+}

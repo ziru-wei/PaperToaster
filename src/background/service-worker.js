@@ -2,6 +2,8 @@ import { MessageType } from "../shared/messages.js";
 import { registerGoogleSync, handleGoogleSyncMessage } from "../sync/google-sync.js";
 import { getComparisonSettings } from "../storage/comparison-settings-store.js";
 import { openExtensionPageInExistingTab } from "../browser/open-paper-tab.js";
+import { handleReaderMessage, registerReaderTakeover } from "./reader-takeover.js";
+import { unwrapReaderUrl } from "../storage/document-key.js";
 import {
   filterActiveLibraryDocumentKeys,
   listLibraryPaperTitleUrlMappings
@@ -16,6 +18,7 @@ const CAPTURE_SELECTION_MENU_ID = "capture-selection";
 const LIBRARY_PAPER_CONTEXT_KEY = "libraryPaperContext";
 const selectionsByTab = new Map();
 registerGoogleSync();
+registerReaderTakeover();
 let fallbackLibraryPaperContext = null;
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -143,6 +146,10 @@ function normalizeExternalLibraryScope(scope) {
 async function handleMessage(message, sender) {
   if (message?.type?.startsWith("GOOGLE_SYNC_")) {
     return { ok: true, status: await handleGoogleSyncMessage(message, sender) };
+  }
+  const readerResponse = await handleReaderMessage(message, sender);
+  if (readerResponse) {
+    return readerResponse;
   }
   switch (message?.type) {
     case MessageType.PDF_SELECTION_CHANGED: {
@@ -370,9 +377,10 @@ function getSelectionForTab(tabId, tabUrl) {
   return selection;
 }
 
+// A Reader tab and its paper's own address count as the same page.
 function normalizeUrl(url) {
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(unwrapReaderUrl(url));
     parsed.hash = "";
     return parsed.href;
   } catch {

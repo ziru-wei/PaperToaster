@@ -10,6 +10,7 @@ import { createDocument } from "./create-document.js";
 import { createAgentDocumentRef } from "../ai/local-agent-document-client.js";
 import { getDocumentMemoryKey, getLocalPdfHashFromUrl, isLocalFileUrl } from "../storage/document-key.js";
 import { readLocalPdfBytes } from "./local-pdf-import.js";
+import { getCachedPdf } from "../storage/reader-notes-store.js";
 import { extractAndSavePaperFigure } from "./paper-figures.js";
 
 const documentMemoryCache = new Map();
@@ -269,6 +270,20 @@ async function fetchParseAndTitleDocument({ tab, parserId, diagnose, onTitleInfo
 async function acquireDocumentBytes(tab, diagnose) {
   const localPdfHash = getLocalPdfHashFromUrl(tab.url);
   if (!localPdfHash) {
+    // The Reader already fetched this PDF to show it; parse that same copy.
+    const cached = await getCachedPdf(getDocumentMemoryKey(tab.url)).catch(() => null);
+    if (cached?.blob) {
+      diagnose("Step 3A: reading the copy the Reader already fetched.");
+      const bytes = await cached.blob.arrayBuffer();
+      return {
+        bytes,
+        contentType: "application/pdf",
+        byteLength: bytes.byteLength,
+        finalUrl: tab.url,
+        status: 200,
+        hasPdfHeader: true
+      };
+    }
     return acquirePdfBytesFromTab(tab, { onDiagnostic: diagnose });
   }
   diagnose("Step 3A: reading the saved copy of this local PDF.");

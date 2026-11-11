@@ -70,6 +70,12 @@ export function createSidePanelDocumentContext({
     chrome.tabs.onActivated.addListener(handleTabActivated);
     chrome.tabs.onUpdated.addListener(handleTabUpdated);
     chrome.storage.onChanged.addListener(handleParsingSettingsChanged);
+    // A Reader that finished loading (also one inside a page's frame) is a paper to show.
+    chrome.runtime.onMessage.addListener((message, sender) => {
+      if (message?.type === MessageType.READER_READY && sender.tab?.id === activeTab?.id) {
+        scheduleRefreshState();
+      }
+    });
   }
 
   async function refreshState() {
@@ -224,7 +230,8 @@ export function createSidePanelDocumentContext({
     try {
       activeTab = await getActiveTab();
       if (isReadingDashboardTab(activeTab) || !canLoadDocumentFromTab(activeTab)) {
-        selectionPanel.clearComposerSelection();
+        // No PDF selection here; quotes sent from the mind map stay.
+        selectionPanel.render(null);
         return;
       }
 
@@ -718,10 +725,18 @@ async function getActiveTab() {
   if (!tab?.id || !tab.url) {
     throw new Error("No active browser tab found.");
   }
+  // A Reader tab (or a page with a Reader in a frame) stands for the paper it
+  // shows: everything below works on the paper's own address.
+  const reader = await chrome.runtime.sendMessage({
+    type: MessageType.GET_READER_TAB,
+    tabId: tab.id,
+    tabUrl: tab.url
+  }).catch(() => null);
   return {
     id: tab.id,
     title: tab.title || "",
-    url: tab.url
+    url: reader?.sourceUrl || tab.url,
+    rawUrl: tab.url
   };
 }
 

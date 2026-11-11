@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="../components/update-notice.css">
     <link rel="stylesheet" href="./sidepanel.css">
     <link rel="stylesheet" href="../components/paper-label-control.css">
+    <link rel="stylesheet" href="../mindmap/mindmap.css">
   </head>
   <body>
     <main>
@@ -90,7 +91,29 @@
         </div>
       </header>
 
+      <!-- A paper's workspace: its mind map or its notebook. The AI chat
+           (.chat-panel below) opens over it from the bot button. -->
+      <section id="workspace" class="workspace" hidden>
+        <section id="mindMapPanel" aria-label="Mind map" hidden></section>
+        <section id="notebookPane" class="notebook-pane" aria-label="Notebook" hidden>
+          <div id="notebookThread" class="conversation-thread notebook-thread"></div>
+        </section>
+      </section>
+
       <section class="chat-panel">
+        <div id="aiPanelBar" class="ai-panel-bar" hidden>
+          <button id="aiBack" class="ai-panel-button ai-back" type="button" aria-label="Back" title="Back">
+            <span class="icon-mask ai-back-icon" aria-hidden="true"></span>
+          </button>
+          <span class="ai-panel-title">AI</span>
+          <span class="ai-panel-spacer"></span>
+          <button id="aiExpand" class="ai-panel-button" type="button" aria-label="Open the full chat" title="Open the full chat">
+            <span class="icon-mask ai-expand-icon" aria-hidden="true"></span>
+          </button>
+          <button id="aiClose" class="ai-panel-button" type="button" aria-label="Close the chat" title="Close">
+            <span class="icon-mask ai-close-icon" aria-hidden="true"></span>
+          </button>
+        </div>
         <div class="chat-content-blur chat-content-blur-bottom" aria-hidden="true"></div>
         <div id="idleState" class="idle-state toaster-empty" hidden>
           <pre id="idleOpenDashboard" class="toaster-empty-bread idle-bread" role="button" tabindex="0" aria-label="Open Paper Toaster dashboard"></pre>
@@ -143,6 +166,9 @@
         <span class="icon-mask saved-qa-collapse-icon" aria-hidden="true"></span>
       </button>
     </div>
+    <button id="aiBot" class="glass-button ai-bot" type="button" aria-label="Ask AI" title="Ask AI" hidden>
+      <span class="icon-mask ai-bot-icon" aria-hidden="true"></span>
+    </button>
     <span id="sidePanelLiveStatus" class="visually-hidden" role="status" aria-live="polite"></span>
     <script type="module" src="./sidepanel.js"></script>
   </body>

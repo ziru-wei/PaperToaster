@@ -1,7 +1,8 @@
-import { GoogleDriveClient, getGoogleToken, isGoogleSyncConfigured } from "./google-drive-client.js";
+import { GOOGLE_ALL_SCOPES, GoogleDriveClient, getGoogleToken, isGoogleSyncConfigured } from "./google-drive-client.js";
 import { captureChanges, mergeEntries, pruneDeletedParents, SYNC_SETTINGS_KEYS, pickSettings, stableJson } from "./sync-model.js";
 import { readSyncSnapshot, applySyncEntries } from "./sync-store.js";
 import { fetchLocalPdfFromDrive, syncLocalPdfs } from "./pdf-sync.js";
+import { markToReadNeedsAccess, syncToReadFolder } from "./to-read-export.js";
 
 export const GOOGLE_SYNC_STATE_KEY = "googleSyncStateV1";
 const DEVICE_KEY = "googleSyncDeviceIdV1";
@@ -44,7 +45,8 @@ function exclusive(operation) {
 export function connectGoogleSync() {
   return exclusive(async () => {
     try {
-      const client = new GoogleDriveClient(await getGoogleToken(true));
+      // Asks for the visible to-read folder too, so connecting grants both.
+      const client = new GoogleDriveClient(await getGoogleToken(true, GOOGLE_ALL_SCOPES), GOOGLE_ALL_SCOPES);
       const account = await client.getAccount();
       await updateStatus({ enabled: true, account, phase: "syncing", error: "", pendingRevision: "", lastSyncedAt: null });
       await chrome.alarms.create(PERIODIC_ALARM, { periodInMinutes: SYNC_INTERVAL_MINUTES });
@@ -118,6 +120,7 @@ async function syncWithClient(client, account) {
     if (pdfs.downloaded) {
       chrome.runtime.sendMessage({ type: "GOOGLE_SYNC_APPLIED" }).catch(() => {});
     }
+    await syncToRead(applied.entries);
     await updateStatus((state) => {
       const stillPending = Boolean(state.pendingRevision && state.pendingRevision !== pendingRevision);
       return {
@@ -130,6 +133,24 @@ async function syncWithClient(client, account) {
     return getGoogleSyncStatus();
   }
   throw new Error("The library is still being edited. Sync will retry automatically.");
+}
+
+// The to-read folder needs one more permission than sync; an account connected
+// before it existed is asked again (Settings shows it) and sync goes on.
+async function syncToRead(entries) {
+  let client;
+  try {
+    client = new GoogleDriveClient(await getGoogleToken(false, GOOGLE_ALL_SCOPES), GOOGLE_ALL_SCOPES);
+  } catch {
+    await markToReadNeedsAccess();
+    return;
+  }
+  try {
+    await syncToReadFolder(client, entries);
+  } catch (error) {
+    console.warn("[Paper Toaster] To-read folder:", error.message);
+    await markToReadNeedsAccess(chrome.storage.local, /\b403\b/.test(error.message || "") ? "" : error.message || String(error));
+  }
 }
 
 export async function scheduleGoogleSync() {
@@ -182,6 +203,12 @@ export function registerGoogleSync() {
   void restoreSyncAlarm();
 }
 
+// Grants the to-read folder's permission to an account connected before it.
+async function allowToReadFolder() {
+  await getGoogleToken(true, GOOGLE_ALL_SCOPES);
+  return syncGoogleNow();
+}
+
 async function fetchSyncedPdf(sha256) {
   if (!/^[0-9a-f]{64}$/.test(String(sha256 || ""))) throw new Error("Unknown PDF.");
   const state = await getGoogleSyncStatus();
@@ -209,6 +236,7 @@ export async function handleGoogleSyncMessage(message, sender) {
     case "GOOGLE_SYNC_CONNECT": return connectGoogleSync();
     case "GOOGLE_SYNC_DISCONNECT": return disconnectGoogleSync();
     case "GOOGLE_SYNC_NOW": return syncGoogleNow();
+    case "GOOGLE_SYNC_ALLOW_TO_READ": return allowToReadFolder();
     case "GOOGLE_SYNC_DIRTY": await scheduleGoogleSync(); return { ok: true };
     case "GOOGLE_SYNC_FETCH_PDF": return fetchSyncedPdf(message.sha256);
     case "GOOGLE_SYNC_APPLIED": return { ok: true };

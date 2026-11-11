@@ -21,7 +21,8 @@
     "tabs",
     "unlimitedStorage",
     "scripting",
-    "sidePanel"
+    "sidePanel",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
     "http://*/*",
@@ -85,7 +86,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "vendor/pdfjs/pdf.worker.mjs"
+        "vendor/pdfjs/pdf.worker.mjs",
+        "src/reader/reader.html"
       ],
       "matches": [
         "http://*/*",
@@ -97,6 +99,7 @@
     "client_id": "61518282198-6fj09tqn2svfjigsjmr9mpkoptbjtdjp.apps.googleusercontent.com",
     "scopes": [
       "https://www.googleapis.com/auth/drive.appdata",
+      "https://www.googleapis.com/auth/drive.file",
       "openid",
       "email"
     ]

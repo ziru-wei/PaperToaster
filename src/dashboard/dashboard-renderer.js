@@ -1609,6 +1609,9 @@ function createPropertyContent(propertyId, {
       return formatCitationCount(preview?.metadata?.citationCount, compact);
     case "openTab":
       return isOpenInBrowser ? createOpenIndicator() : "";
+    case "isMap":
+      // Read-only, so only papers with a map show a (checked) box.
+      return paper.isMap ? createMapIndicator(true) : "";
     default:
       return "";
   }
@@ -1666,6 +1669,16 @@ function createLabelColumnControl(paper, columnId, libraryView) {
     onDeleteLabel: (name) => labelContext?.onDeleteLabel?.(columnId, name),
     onSetLabelTone: (name, tone) => labelContext?.onSetLabelTone?.(columnId, name, tone)
   });
+}
+
+// isMap: a read-only Notion-style checkbox, checked when the paper has a mind map.
+function createMapIndicator(checked) {
+  const indicator = document.createElement("span");
+  indicator.className = `notion-checkbox${checked ? " checked" : ""}`;
+  indicator.setAttribute("role", "img");
+  indicator.setAttribute("aria-label", checked ? "Has a mind map" : "No mind map");
+  indicator.title = checked ? "Has a mind map" : "No mind map";
+  return indicator;
 }
 
 function createOpenIndicator() {
@@ -2697,6 +2710,7 @@ function getRecordPropertyValue(record, propertyId) {
     case "savedAsk": return preview?.savedAsk || "";
     case "messages": return Number(paper.messageCount) || 0;
     case "added": return Number(paper.parsedAt) || null;
+    case "isMap": return paper.isMap ? 1 : 0;
     default: return null;
   }
 }

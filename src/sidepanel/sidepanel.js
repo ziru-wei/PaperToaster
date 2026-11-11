@@ -32,6 +32,8 @@ import { createSidePanelDocumentContext } from "./sidepanel-document-context.js"
 import { getSidePanelElements } from "./sidepanel-elements.js";
 import { initializeUpdateNotice } from "../components/update-notice.js";
 
+import { createMindMapPanel } from "../mindmap/mindmap-panel.js";
+
 const SAVED_QA_TOGGLE_TOP_KEY = "savedQaToggleTopPercent";
 
 const elements = getSidePanelElements();
@@ -64,6 +66,10 @@ composerClearance.start();
 
 conversation = createConversationPanelController({
   threadElement: elements.conversationThread,
+  // The notebook has its own place, so it stays in view under the AI chat.
+  notebookElement: document.querySelector("#notebookThread"),
+  // Jumping from a saved Q&A to its conversation opens the full chat.
+  onRevealChat: () => openAi("full"),
   threadArchiveButton: elements.conversationThreadArchive,
   threadWheelElement: elements.conversationThreadWheel,
   scrollToLatest,
@@ -130,31 +136,14 @@ const documentContext = createSidePanelDocumentContext({
     if (!options.preserveConversationView && !nextDocumentKey) {
       lastAutoOpenedSavedContextId = "";
     }
-    const shouldCloseSavedView = !options.preserveConversationView &&
-      conversation.isSavedQuestionAnswerViewActive() &&
-      savedQaDocumentKey && savedQaDocumentKey !== nextDocumentKey;
     composer?.hideMenus();
     comparativeReading.hide();
     await paperActions?.render(document);
-    if (shouldCloseSavedView) {
-      await conversation.setSavedQuestionAnswerViewActive(false);
-      savedQaDocumentKey = "";
-    }
-    if (shouldAutoOpenSavedQuestionAnswerView(document)) {
-      await conversation.setSavedQuestionAnswerViewActive(true);
-      savedQaDocumentKey = nextDocumentKey;
-    }
-    if (currentDocumentContextKind === "direct-pdf" && nextDocumentKey) {
-      if (directPdfChatOverrideDocumentKey === nextDocumentKey) {
-        if (conversation.isSavedQuestionAnswerViewActive()) {
-          await conversation.setSavedQuestionAnswerViewActive(false);
-          savedQaDocumentKey = "";
-        }
-      } else if (!conversation.isSavedQuestionAnswerViewActive()) {
-        await conversation.setSavedQuestionAnswerViewActive(true);
-        savedQaDocumentKey = nextDocumentKey;
-      }
-    }
+    // The notebook shows when the workspace is on its notebook side.
+    await syncNotebookView();
+    await mindMap.setDocument(nextDocumentKey
+      ? { documentKey: nextDocumentKey, title: document?.title || "", inLibrary: true }
+      : null);
     syncSavedQuestionAnswerMode();
   },
   onComparativeReadingContext: async (context) => {
@@ -224,7 +213,6 @@ document.addEventListener("keydown", async (event) => {
   const targetIsInKeyboardScope = event.target instanceof Element && Boolean(
     event.target.closest("[data-keyboard-scope]")
   );
-  const savedQuestionAnswerViewActive = conversation?.isSavedQuestionAnswerViewActive();
   const composerIsVisible = elements.selectionQuestion.offsetParent !== null;
 
   if (
@@ -241,11 +229,12 @@ document.addEventListener("keydown", async (event) => {
 
   event.preventDefault();
   event.stopImmediatePropagation();
-  if (savedQuestionAnswerViewActive) {
-    await closeSavedQuestionAnswerView();
-    syncSavedQuestionAnswerMode();
+  // Enter on the workspace brings up the chat, ready to type.
+  if (workspaceActive && aiState === "closed") {
+    openAi("mini");
+    return;
   }
-  if (!composerIsVisible && !savedQuestionAnswerViewActive) {
+  if (!composerIsVisible) {
     return;
   }
   elements.selectionQuestion.focus({ preventScroll: true });
@@ -293,11 +282,21 @@ const savedQaToggleDrag = createFloatingButtonPositionController({
   button: elements.savedQaControls,
   storageKey: SAVED_QA_TOGGLE_TOP_KEY
 });
+// The handle on the right edge flips the workspace between mind map and notebook.
 elements.savedQaToggle.addEventListener("click", async () => {
   if (savedQaToggleDrag.consumeSuppressedClick()) {
     return;
   }
+  if (workspaceActive) {
+    await setWorkspaceView(workspaceView === "map" ? "note" : "map");
+    return;
+  }
+  await toggleSavedQuestionAnswerView();
+});
 
+// Notebook (saved Q&A and notes) and AI (chat) are the two faces of the
+// conversation view; the tabs and the floating button both flip it here.
+async function toggleSavedQuestionAnswerView() {
   await conversation.toggleSavedQuestionAnswerView();
   const toggledDocumentKey = String(documentContext.getCurrentDocument()?.documentKey || "").trim();
   if (conversation.isSavedQuestionAnswerViewActive()) {
@@ -310,7 +309,101 @@ elements.savedQaToggle.addEventListener("click", async () => {
     }
   }
   syncSavedQuestionAnswerMode();
+}
+
+// ---- A paper's workspace ----
+// The side panel shows a paper's mind map or its notebook (switched by the
+// handle on the right edge). The AI chat opens over either from the bot in
+// the bottom right corner: first as a small panel, then, enlarged, in place of
+// the workspace with a back button.
+const WORKSPACE_VIEW_KEY = "sidePanelWorkspaceViewV1";
+const workspaceElement = document.querySelector("#workspace");
+const mindMapElement = document.querySelector("#mindMapPanel");
+const notebookPane = document.querySelector("#notebookPane");
+const notebookThread = document.querySelector("#notebookThread");
+const aiBot = document.querySelector("#aiBot");
+const aiPanelBar = document.querySelector("#aiPanelBar");
+let workspaceView = readStoredWorkspaceView();
+// "closed", "mini" (the small panel) or "full" (in place of the workspace).
+let aiState = "closed";
+let workspaceActive = false;
+const mindMap = createMindMapPanel({
+  root: mindMapElement,
+  // Selected cards + Return: their texts become quotes for the AI chat.
+  onAskAboutCards: (items) => {
+    selectionPanel.addQuotes(items);
+    openAi(aiState === "full" ? "full" : "mini");
+  },
+  onRequestShow: () => {
+    if (workspaceActive && workspaceView !== "map") void setWorkspaceView("map");
+  },
+  onError: (error) => documentContext?.showError(error.message || String(error))
 });
+
+function readStoredWorkspaceView() {
+  try {
+    return localStorage.getItem(WORKSPACE_VIEW_KEY) === "note" ? "note" : "map";
+  } catch {
+    return "map";
+  }
+}
+
+function isWorkspaceAvailable() {
+  return Boolean(documentContext?.getCurrentDocument()) && !comparativeReading?.isActive();
+}
+
+async function setWorkspaceView(view) {
+  workspaceView = view === "note" ? "note" : "map";
+  try {
+    localStorage.setItem(WORKSPACE_VIEW_KEY, workspaceView);
+  } catch {
+    // Remembering the side is a convenience.
+  }
+  await syncNotebookView();
+  syncSavedQuestionAnswerMode();
+}
+
+// The notebook is rendered only while it is the side in view.
+async function syncNotebookView() {
+  const wantNotebook = isWorkspaceAvailable() && workspaceView === "note";
+  if (conversation.isSavedQuestionAnswerViewActive() !== wantNotebook) {
+    await conversation.setSavedQuestionAnswerViewActive(wantNotebook);
+  }
+}
+
+function openAi(nextState) {
+  aiState = nextState;
+  syncSavedQuestionAnswerMode();
+  if (aiState !== "closed") {
+    window.requestAnimationFrame(() => {
+      scrollToLatest.update();
+      elements.selectionQuestion.focus({ preventScroll: true });
+    });
+  }
+}
+
+aiBot.addEventListener("click", () => openAi("mini"));
+document.querySelector("#aiExpand").addEventListener("click", () => openAi("full"));
+document.querySelector("#aiClose").addEventListener("click", () => openAi("closed"));
+document.querySelector("#aiBack").addEventListener("click", () => openAi("closed"));
+
+function syncWorkspace({ hasDocument, isComparative }) {
+  workspaceActive = hasDocument && !isComparative;
+  if (!workspaceActive) aiState = "closed";
+  const classes = document.body.classList;
+  classes.toggle("paper-workspace", workspaceActive);
+  classes.toggle("ai-mini", workspaceActive && aiState === "mini");
+  classes.toggle("ai-full", workspaceActive && aiState === "full");
+  workspaceElement.hidden = !workspaceActive;
+  const showMap = workspaceActive && workspaceView === "map";
+  mindMapElement.hidden = !showMap;
+  notebookPane.hidden = !workspaceActive || workspaceView !== "note";
+  mindMap.setVisible(showMap && aiState !== "full");
+  aiBot.hidden = !workspaceActive || aiState !== "closed";
+  aiPanelBar.hidden = !workspaceActive || aiState === "closed";
+  aiPanelBar.dataset.state = aiState;
+}
+
 elements.savedQaCollapseToggle.addEventListener("click", () => {
   if (savedQaToggleDrag.consumeSuppressedClick()) {
     return;
@@ -319,9 +412,9 @@ elements.savedQaCollapseToggle.addEventListener("click", () => {
   if (comparativeReading.isActive()) {
     const shouldCollapse = !comparativeReading.areAllAssistantResponsesCollapsed();
     comparativeReading.setAllAssistantResponsesCollapsed(shouldCollapse);
-  } else if (conversation.isSavedQuestionAnswerViewActive()) {
-    const shouldCollapse = !areSavedQuestionAnswerUnitsCollapsed(elements.conversationThread);
-    setSavedQuestionAnswerUnitsCollapsed(elements.conversationThread, shouldCollapse);
+  } else if (workspaceActive && workspaceView === "note" && aiState !== "full") {
+    const shouldCollapse = !areSavedQuestionAnswerUnitsCollapsed(notebookThread);
+    setSavedQuestionAnswerUnitsCollapsed(notebookThread, shouldCollapse);
   } else {
     const shouldCollapse = !conversation.areAllAssistantResponsesCollapsed();
     conversation.setAllAssistantResponsesCollapsed(shouldCollapse);
@@ -329,8 +422,10 @@ elements.savedQaCollapseToggle.addEventListener("click", () => {
   syncSavedQuestionAnswerMode();
 });
 elements.conversationThread.addEventListener("saved-qa-unit-collapse-change", syncSavedQuestionAnswerMode);
+notebookThread.addEventListener("saved-qa-unit-collapse-change", syncSavedQuestionAnswerMode);
 
 chrome.runtime.onMessage.addListener((message) => {
+  void mindMap.handleMessage(message);
   if (message?.type === "GOOGLE_SYNC_APPLIED") {
     paperMentionMenu.invalidate();
     scheduleSyncedViewRefresh();
@@ -338,6 +433,8 @@ chrome.runtime.onMessage.addListener((message) => {
   }
   if (message?.type === MessageType.PDF_SELECTION_CHANGED) {
     void handlePdfSelectionChanged();
+    // "Ask AI" in the Reader brings up the chat with the quote.
+    if (message.openPanel && workspaceActive && aiState === "closed") openAi("mini");
   }
 
   if (message?.type === MessageType.LIBRARY_PAPER_CONTEXT_CHANGED) {
@@ -432,32 +529,33 @@ function updateAskReadiness() {
 }
 
 function syncSavedQuestionAnswerMode() {
-  const isActive = conversation.isSavedQuestionAnswerViewActive();
   const hasDocument = Boolean(documentContext.getCurrentDocument());
   const isComparative = Boolean(comparativeReading?.isActive());
-  const savedModeActive = isActive && hasDocument && !isComparative;
-  const conversationModeActive = !isActive && hasDocument && !isComparative;
+  syncWorkspace({ hasDocument, isComparative });
+  const notebookShown = workspaceActive && workspaceView === "note" && aiState !== "full";
+  const chatShown = workspaceActive && aiState !== "closed";
 
-  document.body.classList.toggle("saved-qa-mode", savedModeActive);
-  elements.savedQaControls.hidden = !isComparative && !hasDocument;
-  elements.savedQaToggle.hidden = isComparative;
-  elements.savedQaToggle.classList.toggle("active", savedModeActive);
-  const savedToggleLabel = isActive ? "Back to chat" : "Saved Q&A";
+  // The workspace replaces the old full-panel notebook mode.
+  document.body.classList.remove("saved-qa-mode");
+  elements.savedQaControls.hidden = !isComparative && !workspaceActive;
+  // The edge handle shows the side it switches to.
+  elements.savedQaToggle.hidden = !workspaceActive || aiState === "full";
+  elements.savedQaToggle.classList.remove("active");
+  elements.savedQaToggle.dataset.target = workspaceView === "map" ? "note" : "map";
+  const toggleLabel = workspaceView === "map" ? "Notebook" : "Mind map";
   elements.savedQaToggle.removeAttribute("title");
-  elements.savedQaToggle.setAttribute("aria-label", savedToggleLabel);
-  elements.conversationThreadArchive.hidden = !(
-    conversationModeActive && conversation.hasMultipleSinglePaperThreads()
-  );
+  elements.savedQaToggle.setAttribute("aria-label", toggleLabel);
+  elements.conversationThreadArchive.hidden = !(chatShown && conversation.hasMultipleSinglePaperThreads());
   const allCollapsed = isComparative
     ? comparativeReading.areAllAssistantResponsesCollapsed()
-    : savedModeActive
-      ? areSavedQuestionAnswerUnitsCollapsed(elements.conversationThread)
-      : conversationModeActive && conversation.areAllAssistantResponsesCollapsed();
-  elements.savedQaCollapseToggle.hidden = !isComparative && !savedModeActive && !conversationModeActive;
+    : notebookShown
+      ? areSavedQuestionAnswerUnitsCollapsed(notebookThread)
+      : aiState === "full" && conversation.areAllAssistantResponsesCollapsed();
+  elements.savedQaCollapseToggle.hidden = !isComparative && !notebookShown && aiState !== "full";
   elements.savedQaCollapseToggle.classList.toggle("collapsed", allCollapsed);
   const collapseToggleLabel = allCollapsed
-    ? (savedModeActive ? "Expand notes" : "Expand responses")
-    : (savedModeActive ? "Collapse notes" : "Collapse responses");
+    ? (notebookShown ? "Expand notes" : "Expand responses")
+    : (notebookShown ? "Collapse notes" : "Collapse responses");
   elements.savedQaCollapseToggle.removeAttribute("title");
   elements.savedQaCollapseToggle.setAttribute("aria-label", collapseToggleLabel);
   elements.savedQaCollapseToggle.setAttribute("aria-pressed", String(allCollapsed));
@@ -515,26 +613,6 @@ function setHeaderMoreMenuOpen(open) {
   elements.headerMoreMenu.hidden = !open;
   elements.headerMoreButton.classList.toggle("active", open);
   elements.headerMoreButton.setAttribute("aria-expanded", String(open));
-}
-
-function shouldAutoOpenSavedQuestionAnswerView(document) {
-  if (
-    document?.sidePanelContextMode !== "library-paper" ||
-    document?.sidePanelContextSource !== "dashboard"
-  ) {
-    return false;
-  }
-
-  const contextId = [
-    document.documentKey || document.url || "",
-    document.sidePanelContextSelectedAt || ""
-  ].join(":");
-  if (!contextId || contextId === lastAutoOpenedSavedContextId) {
-    return false;
-  }
-
-  lastAutoOpenedSavedContextId = contextId;
-  return true;
 }
 
 function openDashboard() {

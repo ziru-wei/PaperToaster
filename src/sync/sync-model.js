@@ -11,7 +11,12 @@ export const STORE_KEYS = Object.freeze({
   comparisonSessions: "comparisonId",
   comparisonMessages: "messageId",
   paperNotes: "documentKey",
-  paperNoteAssets: "assetId"
+  paperNoteAssets: "assetId",
+  // Reader highlights and area selections, mind map cards, and each map's
+  // record (which names the PDF copy kept for it).
+  paperAnnotations: "id",
+  mindMapNodes: "id",
+  mindMaps: "documentKey"
 });
 export const SETTINGS_KEYS = [
   "selectionPromptPresetsV1", "comparativePromptPresetsV1",
@@ -20,6 +25,9 @@ export const SETTINGS_KEYS = [
   "dashboardPaperMessageRingsVisible", "dashboardPaperLabelGroupOrder",
   "dashboardPaperSortDirection", "dashboardPaperView", "dashboardPaperViewProperties",
   "dashboardPaperViewSettings", "paperLabelColumnsV1", "dashboardSavedViewsV1",
+  "mindMapKanbanOrderV1",
+  // Reader and mind map preferences.
+  "readerHighlightDefaultsV1", "readerCardModeV1", "mindMapViewV2", "mindMapKanbanDisplayV1",
   // Legacy keys stay accepted so replicas written by earlier builds still validate.
   "dashboardPaperListColumns"
 ];

@@ -12,7 +12,46 @@ const VOLATILE_QUERY_PARAMS = new Set([
   "utm_term"
 ]);
 
+// The Reader shows a web PDF at "<extension>/src/reader/reader.html?src=<url>".
+// A paper's identity is always its source URL, so every key and comparison
+// here looks through the Reader's address.
+export const READER_PATH = "src/reader/reader.html";
+
+export function getReaderUrl(sourceUrl) {
+  const base = globalThis.chrome?.runtime?.getURL?.(READER_PATH) || `/${READER_PATH}`;
+  return `${base}?src=${encodeURIComponent(String(sourceUrl || ""))}`;
+}
+
+export function isReaderUrl(url) {
+  return Boolean(getReaderSourceUrl(url)) || Boolean(getLocalPdfHashFromUrl(url));
+}
+
+// The source URL a Reader address shows, or "" when `url` is not a Reader address.
+export function getReaderSourceUrl(url) {
+  const text = String(url || "");
+  const marker = `/${READER_PATH}?src=`;
+  const index = text.indexOf(marker);
+  // Only this extension's own Reader page counts, never a look-alike web URL.
+  const origin = globalThis.chrome?.runtime?.getURL?.("") || "chrome-extension://";
+  if (!text.startsWith(origin) || index < 0) return "";
+  const raw = text.slice(index + marker.length);
+  // A takeover redirect appends the URL as it is; our own links encode it.
+  if (/^(https?|file)%3A/i.test(raw)) {
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return "";
+    }
+  }
+  return /^(https?|file):/i.test(raw) ? raw : "";
+}
+
+export function unwrapReaderUrl(url) {
+  return getReaderSourceUrl(url) || url;
+}
+
 export function getDocumentMemoryKey(url) {
+  url = unwrapReaderUrl(url);
   const canonicalId = extractCanonicalDocumentId(url);
   if (canonicalId) {
     return `${canonicalId.type}:${canonicalId.value}`;
@@ -57,6 +96,7 @@ export function isLocalFileUrl(url) {
 }
 
 export function extractCanonicalDocumentId(url) {
+  url = unwrapReaderUrl(url);
   const localPdfHash = getLocalPdfHashFromUrl(url);
   if (localPdfHash) {
     return {
@@ -93,6 +133,7 @@ export function extractCanonicalDocumentId(url) {
 }
 
 export function normalizeDocumentUrl(url) {
+  url = unwrapReaderUrl(url);
   try {
     const parsed = new URL(url);
     parsed.hash = "";

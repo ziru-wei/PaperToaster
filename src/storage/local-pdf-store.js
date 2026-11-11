@@ -23,7 +23,8 @@ export function hasPdfHeader(bytes) {
 }
 
 // Saves a copy (if not already saved) and resolves to its hash.
-export async function saveLocalPdf(bytes, { name = "" } = {}) {
+// `origin: "map"` marks a copy kept for a mind map rather than imported by hand.
+export async function saveLocalPdf(bytes, { name = "", origin = "" } = {}) {
   if (!hasPdfHeader(bytes)) {
     throw new Error("This file is not a PDF.");
   }
@@ -38,6 +39,7 @@ export async function saveLocalPdf(bytes, { name = "" } = {}) {
       blob: new Blob([toArrayBuffer(bytes)], { type: "application/pdf" }),
       name: String(name || "").slice(0, 300),
       size: toArrayBuffer(bytes).byteLength,
+      ...(origin ? { origin } : {}),
       createdAt: Date.now()
     });
   }
@@ -45,7 +47,7 @@ export async function saveLocalPdf(bytes, { name = "" } = {}) {
 }
 
 // Stores a copy fetched from sync or a backup; the hash must match its bytes.
-export async function restoreLocalPdf({ sha256, blob, name = "", createdAt = Date.now() }) {
+export async function restoreLocalPdf({ sha256, blob, name = "", origin = "", createdAt = Date.now() }) {
   const bytes = await blob.arrayBuffer();
   if (await hashPdfBytes(bytes) !== sha256) {
     throw new Error("A synced PDF did not match its checksum.");
@@ -55,6 +57,7 @@ export async function restoreLocalPdf({ sha256, blob, name = "", createdAt = Dat
     blob: new Blob([bytes], { type: "application/pdf" }),
     name: String(name || "").slice(0, 300),
     size: bytes.byteLength,
+    ...(origin ? { origin } : {}),
     createdAt
   });
 }

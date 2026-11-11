@@ -9,6 +9,9 @@ import {
   PAPER_METADATA_STORE,
   LOCAL_PDF_STORE,
   PAPER_NOTE_ASSET_STORE,
+  PAPER_ANNOTATION_STORE,
+  MIND_MAP_NODE_STORE,
+  MIND_MAP_STORE,
   PAPER_NOTE_STORE,
   PAPER_STORE,
   openPaperDatabase,
@@ -36,6 +39,9 @@ const DOCUMENT_KEY_STORES = [
 
 const DELETE_TRANSACTION_STORES = [
   ...DOCUMENT_KEY_STORES,
+  PAPER_ANNOTATION_STORE,
+  MIND_MAP_NODE_STORE,
+  MIND_MAP_STORE,
   PAPER_FIGURE_STORE,
   PAPER_METADATA_STORE,
   LOCAL_PDF_STORE,
@@ -155,6 +161,10 @@ export async function deleteLibraryRecords({ documentKeys = [], comparisonIds = 
     deleteRecordsByDocumentKey(transaction.objectStore(PAPER_NOTE_ASSET_STORE), documentKey);
     transaction.objectStore(PAPER_FIGURE_STORE).delete(documentKey);
     transaction.objectStore(PAPER_METADATA_STORE).delete(documentKey);
+    // The paper's highlights and mind map go with it.
+    deleteRecordsByDocumentKey(transaction.objectStore(PAPER_ANNOTATION_STORE), documentKey);
+    deleteRecordsByDocumentKey(transaction.objectStore(MIND_MAP_NODE_STORE), documentKey);
+    transaction.objectStore(MIND_MAP_STORE).delete(documentKey);
     // This device's saved copy goes with the paper; the synced Drive copy stays as a backup.
     const localPdfHash = getLocalPdfHashFromDocumentKey(documentKey);
     if (localPdfHash) transaction.objectStore(LOCAL_PDF_STORE).delete(localPdfHash);

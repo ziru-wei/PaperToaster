@@ -1,0 +1,826 @@
+/* The mind map in the side panel: a toolbar, then the map canvas or the outline. */
+.mindmap-panel {
+  --mm-yellow: #ffd60a;
+  --mm-green: #6fd66b;
+  --mm-cyan: #35d0e6;
+  --mm-gray: #9a9a9a;
+  --mm-red: #e5484d;
+  --mm-line: rgba(82, 82, 82, 0.22);
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 10.5px;
+  color: #3f3f3f;
+}
+
+/* The side panel styles every button as a 32px form button; the map's own
+   buttons are small. */
+.mindmap-panel button {
+  min-height: 0;
+  line-height: 1.2;
+}
+
+.mindmap-panel[hidden],
+.mindmap-panel [hidden] {
+  display: none !important;
+}
+
+/* Map / Kanban: a small switch floating at the top left of the canvas. */
+.mindmap-switch {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 4;
+  display: inline-flex;
+  gap: 1px;
+  border: 1px solid rgba(82, 82, 82, 0.1);
+  border-radius: 999px;
+  padding: 1px;
+  background: rgba(248, 248, 248, 0.86);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  backdrop-filter: blur(10px);
+}
+
+.mindmap-switch-option {
+  height: 15px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0 6px;
+  color: #8a8a8a;
+  background: transparent;
+  font: inherit;
+  font-size: 9.5px;
+  line-height: 15px;
+  cursor: pointer;
+}
+
+.mindmap-switch-option:hover {
+  color: #3f3f3f;
+  background: transparent;
+}
+
+.mindmap-switch-option[aria-selected="true"] {
+  color: #262626;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.mindmap-empty {
+  margin: auto;
+  max-width: 260px;
+  padding: 24px;
+  color: #9a9a9a;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* ---- Map ---- */
+.mindmap-canvas {
+  position: relative;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+    background:
+    radial-gradient(circle, rgba(82, 82, 82, 0.13) 1px, transparent 1px) 0 0 / 18px 18px,
+    #f3f3f3;
+  cursor: grab;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+}
+
+.mindmap-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.mindmap-links {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.mindmap-links path {
+  fill: none;
+  stroke: var(--mm-line);
+  stroke-width: 1.5;
+}
+
+/* Clicking a link selects it (Delete disconnects the card below it). */
+.mindmap-links path.mindmap-link-hit {
+  stroke: transparent;
+  stroke-width: 10;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+/* A selected link: its own color, deeper and thicker. */
+.mindmap-links path.mindmap-link.selected {
+  stroke-width: 2.5;
+  filter: brightness(0.7) saturate(1.3);
+}
+
+.mindmap-links path[data-color="yellow"] { stroke: color-mix(in srgb, var(--mm-yellow) 75%, #8a7400); }
+.mindmap-links path[data-color="green"] { stroke: var(--mm-green); }
+.mindmap-links path[data-color="cyan"] { stroke: var(--mm-cyan); }
+.mindmap-links path[data-color="gray"] { stroke: var(--mm-gray); }
+.mindmap-links path[data-color="red"] { stroke: var(--mm-red); }
+
+.mindmap-card {
+  position: absolute;
+  width: max-content;
+  min-width: 60px;
+  /* Wide enough for a comfortable line of a quote at this size. */
+  max-width: 260px;
+  box-sizing: border-box;
+  border: 1px solid rgba(82, 82, 82, 0.12);
+  border-left: 3px solid var(--card-color, rgba(82, 82, 82, 0.25));
+  /* Square on the left, where the color bar runs; slightly round on the right. */
+  border-radius: 0 3px 3px 0;
+  padding: 4px 7px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  cursor: default;
+}
+
+.mindmap-card[data-color="yellow"] { --card-color: var(--mm-yellow); }
+.mindmap-card[data-color="green"] { --card-color: var(--mm-green); }
+.mindmap-card[data-color="cyan"] { --card-color: var(--mm-cyan); }
+.mindmap-card[data-color="gray"] { --card-color: var(--mm-gray); }
+/* Cards from a red underline. */
+.mindmap-card[data-color="red"] { --card-color: var(--mm-red); }
+
+/* A card floating on its own, outside the paper's tree. */
+.mindmap-card.floating {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.mindmap-card.mindmap-root {
+  max-width: 200px;
+  border: 0;
+  border-radius: 4px;
+  padding: 6px 9px;
+  color: #fff;
+  background: #4a4a4a;
+  font-weight: 500;
+}
+
+/* Any highlight of a card (selected, a drop target) is drawn in a deeper
+   shade of the card's own color; cards without a color use gray. */
+.mindmap-card {
+  --ring: color-mix(in srgb, var(--card-color, #a3a3a3) 82%, #000);
+}
+
+.mindmap-card.mindmap-root,
+.mindmap-card.dark {
+  --ring: #6f6f6f;
+}
+
+.mindmap-card.selected {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.mindmap-card.drop-child {
+  box-shadow: 0 0 0 2px var(--ring), 0 0 0 5px color-mix(in srgb, var(--ring) 22%, transparent);
+}
+
+.mindmap-card-text {
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Folded from the right-click menu: two lines, then an ellipsis. */
+.mindmap-card-text.folded {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.mindmap-card-text.placeholder {
+  color: #b0b0b0;
+}
+
+/* Area cards size to their image, which is resized from the corner. */
+.mindmap-card[data-kind="area"] {
+  max-width: none;
+}
+
+.mindmap-card-image {
+  display: block;
+  width: 170px;
+  max-width: 100%;
+  border-radius: 4px;
+}
+
+.mindmap-card-placeholder {
+  width: 170px;
+  border: 1px dashed rgba(82, 82, 82, 0.25);
+  border-radius: 4px;
+  padding: 14px 8px;
+  color: #a3a3a3;
+  text-align: center;
+}
+
+.mindmap-card-jump {
+  display: block;
+  margin: 3px 0 0 auto;
+  border: 0;
+  padding: 0;
+  color: #a3a3a3;
+  background: transparent;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.mindmap-card-jump:hover {
+  color: #2f6fb0;
+}
+
+.mindmap-collapse {
+  position: absolute;
+  top: 50%;
+  right: -9px;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(82, 82, 82, 0.2);
+  border-radius: 999px;
+  padding: 0;
+  color: #6f6f6f;
+  background: #fff;
+  font: 600 9px/1 inherit;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.mindmap-edit {
+  display: block;
+  width: 180px;
+  max-width: 100%;
+  box-sizing: border-box;
+  border: 1px solid rgba(47, 111, 176, 0.5);
+  border-radius: 5px;
+  padding: 3px 5px;
+  color: #262626;
+  background: #fff;
+  font: inherit;
+  line-height: 1.35;
+  outline: none;
+  resize: vertical;
+}
+
+.mindmap-drop-mark {
+  position: absolute;
+  z-index: 5;
+  height: 2px;
+  border-radius: 2px;
+  /* Set to the target card's ring color as it shows. */
+  background: #6f6f6f;
+  pointer-events: none;
+}
+
+.mindmap-drag-ghost-unused {
+  position: fixed;
+  z-index: 100;
+  max-width: 200px;
+  overflow: hidden;
+  border-radius: 7px;
+  padding: 4px 8px;
+  color: #fff;
+  background: rgba(38, 38, 38, 0.85);
+  font: 11px/1.3 Inter, ui-sans-serif, system-ui, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.mindmap-panel.dragging .mindmap-canvas {
+  cursor: grabbing;
+}
+
+/* ---- Kanban: every annotation, one column per color ---- */
+.mindmap-kanban {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  gap: 8px;
+  overflow: auto;
+  padding: 28px 6px 10px;
+  background: #f3f3f3;
+}
+
+/* The side panel's generic section rule (top line, padding) does not apply. */
+section.kanban-column {
+  display: flex;
+  min-width: 150px;
+  max-width: 240px;
+  flex: 1 0 150px;
+  flex-direction: column;
+  gap: 5px;
+  border-top: 0;
+  padding: 0;
+  --column-color: var(--mm-gray);
+}
+
+.kanban-column[data-color="yellow"] { --column-color: var(--mm-yellow); }
+.kanban-column[data-color="green"] { --column-color: var(--mm-green); }
+.kanban-column[data-color="cyan"] { --column-color: var(--mm-cyan); }
+.kanban-column[data-color="red"] { --column-color: var(--mm-red); }
+
+.kanban-heading {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  border-radius: 6px;
+  padding: 2px 3px;
+  color: #6f6f6f;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: grab;
+  user-select: none;
+}
+
+.kanban-heading:hover {
+  background: rgba(213, 213, 213, 0.45);
+}
+
+/* Columns reorder by dragging their headings. */
+section.kanban-column.dragging {
+  opacity: 0.4;
+}
+
+section.kanban-column.drop-before {
+  box-shadow: -3px 0 0 -1px rgba(47, 111, 176, 0.8);
+}
+
+section.kanban-column.drop-after {
+  box-shadow: 3px 0 0 -1px rgba(47, 111, 176, 0.8);
+}
+
+.kanban-heading::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--column-color);
+  content: "";
+}
+
+.kanban-heading-count {
+  color: #a3a3a3;
+  font-weight: 400;
+}
+
+.kanban-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kanban-item {
+  border: 1px solid rgba(82, 82, 82, 0.12);
+  border-left: 3px solid var(--column-color);
+  border-radius: 0 3px 3px 0;
+  padding: 5px 7px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.kanban-item:hover {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+/* Annotations that are not in the mind map yet. */
+.kanban-item.unmapped {
+  opacity: 0.55;
+}
+
+.kanban-item.unmapped:hover {
+  opacity: 1;
+}
+
+.kanban-item .mindmap-card-image {
+  width: 100%;
+}
+
+.kanban-item-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  color: #a3a3a3;
+  font-size: 10px;
+}
+
+/* Whether the to-read agent has sent this underline yet. */
+.kanban-item-pushed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: auto;
+  margin-left: 6px;
+  color: #a3a3a3;
+}
+
+.kanban-item-pushed::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.kanban-item-pushed.pushed {
+  color: #3f7d4e;
+}
+
+.kanban-item-pushed.pushed::before {
+  border: 0;
+  background: currentColor;
+}
+
+/* The user's own mark: a small Notion-style checkbox with a label. */
+.mindmap-panel .kanban-item-read {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+  margin-right: 2px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  color: #8a8a8a;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mindmap-panel .kanban-item-read:hover {
+  color: #3f3f3f;
+  background: rgba(55, 53, 47, 0.06);
+}
+
+.kanban-item-read::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid #b5b5b5;
+  border-radius: 2px;
+  background: #fff;
+}
+
+.mindmap-panel .kanban-item-read.checked {
+  color: #2f2f2f;
+}
+
+.kanban-item-read.checked::before {
+  border-color: #2f2f2f;
+  background: #2f2f2f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 8px no-repeat;
+}
+
+.kanban-item-add {
+  border: 0;
+  border-radius: 999px;
+  padding: 1px 6px;
+  color: #2f6fb0;
+  background: rgba(47, 111, 176, 0.08);
+  font: inherit;
+  cursor: pointer;
+}
+
+
+/* The note node at the top of a Kanban column. */
+.kanban-column-note {
+  border: 1px solid rgba(82, 82, 82, 0.12);
+  border-left: 3px solid var(--column-color);
+  border-radius: 0 3px 3px 0;
+  padding: 5px 7px;
+  color: #262626;
+  background: color-mix(in srgb, var(--column-color) 16%, #fff);
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  cursor: text;
+}
+
+.kanban-column-note-edit {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid rgba(47, 111, 176, 0.5);
+  border-radius: 0 3px 3px 0;
+  padding: 5px 7px;
+  font: inherit;
+  line-height: 1.35;
+  outline: none;
+  resize: vertical;
+}
+
+.mindmap-panel .kanban-column-note-add {
+  border: 1px dashed rgba(82, 82, 82, 0.22);
+  border-radius: 3px;
+  padding: 3px 6px;
+  color: #a3a3a3;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mindmap-panel .kanban-column-note-add:hover {
+  color: #3f3f3f;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.kanban-item-actions {
+  display: flex;
+  gap: 4px;
+}
+
+/* A card title, like a MarginNote card header. */
+.mindmap-card-header {
+  margin: -4px -7px 4px;
+  padding: 3px 7px;
+  border-bottom: 1px solid rgba(82, 82, 82, 0.08);
+  color: #262626;
+  background: color-mix(in srgb, var(--card-color, #d4d4d4) 22%, #fff);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.mindmap-card-header-edit {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: -2px 0 4px;
+  border: 1px solid rgba(47, 111, 176, 0.5);
+  border-radius: 3px;
+  padding: 2px 5px;
+  font: inherit;
+  font-weight: 600;
+  outline: none;
+}
+
+/* Cards being dragged follow the pointer above everything else. */
+.mindmap-card.moving {
+  z-index: 10;
+  opacity: 0.85;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+  pointer-events: none;
+}
+
+
+/* Resize corner on area cards. */
+.mindmap-resize {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+  background:
+    linear-gradient(135deg, transparent 0 55%, rgba(82, 82, 82, 0.35) 55% 63%, transparent 63% 75%, rgba(82, 82, 82, 0.35) 75% 83%, transparent 83%);
+  opacity: 0;
+}
+
+.mindmap-card:hover .mindmap-resize,
+.mindmap-card.selected .mindmap-resize {
+  opacity: 1;
+}
+
+.mindmap-context-menu {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  min-width: 140px;
+  flex-direction: column;
+  border: 1px solid rgba(82, 82, 82, 0.14);
+  border-radius: 6px;
+  padding: 3px;
+  background: rgba(250, 250, 250, 0.96);
+  box-shadow: 0 6px 18px rgba(24, 24, 24, 0.12);
+}
+
+.mindmap-context-menu[hidden] {
+  display: none;
+}
+
+.mindmap-panel .mindmap-context-item {
+  border: 0;
+  border-radius: 4px;
+  padding: 4px 8px;
+  color: #3f3f3f;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mindmap-panel .mindmap-context-item:hover {
+  background: rgba(213, 213, 213, 0.6);
+}
+
+.mindmap-panel .mindmap-context-item.danger {
+  color: #a3463c;
+}
+
+/* A highlight's comment: a small card nested inside its node, in the
+   sticky-note color it has in the PDF's margin. */
+.mindmap-card-comment {
+  --sticky: #fff3a8;
+  margin: 5px 0 1px;
+  border-radius: 0;
+  padding: 4px 6px;
+  color: #3f3a1e;
+  background: var(--sticky);
+  font-size: 10.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.mindmap-card-comment[data-color="green"] { --sticky: #dff5d6; }
+.mindmap-card-comment[data-color="cyan"] { --sticky: #d6f3f8; }
+.mindmap-card-comment[data-color="gray"] { --sticky: #ececec; }
+.mindmap-card-comment[data-color="red"] { --sticky: #fde0df; }
+
+.mindmap-comment-edit {
+  display: block;
+  width: 100%;
+  min-width: 140px;
+  box-sizing: border-box;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  line-height: inherit;
+  outline: none;
+  resize: vertical;
+}
+
+/* Cards typed by hand: a dark version, and a handwritten font. */
+.mindmap-card.dark {
+  border-color: #2b2b2b;
+  color: #f2f2f2;
+  background: #333;
+}
+
+.mindmap-card.dark .mindmap-card-text.placeholder {
+  color: #9a9a9a;
+}
+
+.mindmap-card.dark .mindmap-card-header {
+  color: #fff;
+  background: #262626;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.mindmap-card.dark .mindmap-edit {
+  color: #f2f2f2;
+  background: #262626;
+}
+
+.mindmap-card.handwritten .mindmap-card-text,
+.mindmap-card.handwritten .mindmap-edit {
+  font-family: "Comic Neue", "Comic Sans MS", "Chalkboard SE", "Marker Felt", cursive;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+/* Right-click menu: an icon per item, groups split by thin lines. */
+.mindmap-panel .mindmap-context-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mindmap-context-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: #6f6f6f;
+  background: currentColor;
+  mask: center / contain no-repeat;
+  -webkit-mask: center / contain no-repeat;
+}
+
+.mindmap-context-separator {
+  height: 1px;
+  margin: 3px 4px;
+  background: rgba(82, 82, 82, 0.1);
+}
+
+/* Kanban display options. */
+.mindmap-panel .mindmap-kanban-options-button {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  z-index: 4;
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(82, 82, 82, 0.1);
+  border-radius: 999px;
+  padding: 0;
+  color: #6f6f6f;
+  background: rgba(248, 248, 248, 0.86);
+  cursor: pointer;
+}
+
+.mindmap-panel .mindmap-kanban-options-button::before {
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  content: "";
+  mask: url("../assets/icons/sliders-horizontal.svg") center / contain no-repeat;
+  -webkit-mask: url("../assets/icons/sliders-horizontal.svg") center / contain no-repeat;
+}
+
+.mindmap-panel .mindmap-kanban-options-button:hover,
+.mindmap-panel .mindmap-kanban-options-button.active {
+  color: #262626;
+  background: #fff;
+}
+
+.mindmap-panel .mindmap-kanban-options-button[hidden] {
+  display: none;
+}
+
+.mindmap-kanban-options {
+  top: 32px;
+  right: 8px;
+}
+
+/* A Notion-style checkbox inside a menu item. */
+.mindmap-check-box {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  box-sizing: border-box;
+  border: 1.5px solid rgba(55, 53, 47, 0.35);
+  border-radius: 3px;
+}
+
+.mindmap-check-item[aria-checked="true"] .mindmap-check-box {
+  border: 0;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 10px no-repeat,
+    #2f2f2f;
+}
+
+.kanban-item .mindmap-card-header {
+  margin: -5px -7px 4px;
+}
+
+.kanban-item .mindmap-card-header {
+  background: color-mix(in srgb, var(--column-color) 22%, #fff);
+}
+
+/* Cards on the left of the title: the collapse button sits on their left. */
+.mindmap-card.left-side .mindmap-collapse {
+  right: auto;
+  left: -9px;
+}
+
+/* Dropping onto the title: the half it lands on shows the side. */
+.mindmap-card.mindmap-root.drop-left {
+  box-shadow: -4px 0 0 0 var(--ring);
+}
+
+.mindmap-card.mindmap-root.drop-right {
+  box-shadow: 4px 0 0 0 var(--ring);
+}
+
+/* Editing in place: the text itself takes the caret, with no field or frame. */
+.mindmap-panel .inline-editing {
+  outline: none;
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+  caret-color: currentColor;
+}
+
+.mindmap-panel .inline-editing:empty::before {
+  content: attr(data-placeholder);
+  color: #b0b0b0;
+  pointer-events: none;
+}

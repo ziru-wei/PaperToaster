@@ -1,0 +1,1753 @@
+// The mind map of one paper, shown in the side panel. Cards come from
+// highlights and area selections made in the Reader (plus cards typed by
+// hand); they form a tree that grows to the right of the paper's title, and a
+// double-click on a card jumps the Reader back to where the card came from.
+// Cards can also float free on the canvas (orphans): double-click a blank spot
+// to make one, drag a card out of the tree to free it, drop it on a card to
+// put it back. A small switch flips to a Kanban of every annotation in the
+// paper, one column per highlight color.
+
+import { MessageType } from "../shared/messages.js";
+import { TO_READ_PUSHED_KEY } from "../sync/to-read-export.js";
+import {
+  ANNOTATION_DRAG_TYPE,
+  MIND_MAP_SELECTION_KEY,
+  FLOATING_KEY,
+  HIGHLIGHT_COLORS,
+  collectDeletion,
+  createFloatingNode,
+  createNodeAt,
+  floatNode,
+  getChildren,
+  getNodePosition,
+  getNodeText,
+  groupChildren,
+  isFloating,
+  moveNode
+} from "./mindmap-model.js";
+import { layoutMindMap, layoutTwoSidedMindMap } from "./mindmap-layout.js";
+import {
+  getAnnotationImages,
+  getReaderNotes,
+  restoreReaderNotes,
+  saveMindMap,
+  syncMindMapPdf,
+  writeReaderNotes
+} from "../storage/reader-notes-store.js";
+
+const ROOT_ID = "";
+const VIEW_KEY = "mindMapViewV2";
+// The order of the Kanban's columns, as the person dragged them.
+const KANBAN_ORDER_KEY = "mindMapKanbanOrderV1";
+// What Kanban cards show besides the quote: their map card's title, their comment.
+const KANBAN_DISPLAY_KEY = "mindMapKanbanDisplayV1";
+// Kanban columns: the four highlight colors, then red underlines.
+const KANBAN_COLUMNS = [
+  ...HIGHLIGHT_COLORS.map((color) => ({ id: color, label: color[0].toUpperCase() + color.slice(1) })),
+  { id: "underline", label: "Underline" }
+];
+const MAX_HISTORY = 60;
+const MIN_ZOOM = 0.3;
+const MAX_ZOOM = 2;
+const DRAG_THRESHOLD = 5;
+
+// `onAskAboutCards(items)`: several cards were sent to the AI chat as quotes
+// ([{ id, text }]), by selecting them and pressing Return.
+export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCards }) {
+  const state = {
+    documentKey: "",
+    title: "",
+    inLibrary: false,
+    visible: false,
+    view: "map",
+    nodes: [],
+    annotations: new Map(),
+    images: new Map(),
+    rootTitle: "",
+    kanbanOrder: KANBAN_COLUMNS.map((column) => column.id),
+    kanbanDisplay: { titles: true, comments: true },
+    // Underlines the to-read agent has already sent (from the Drive folder).
+    pushed: new Set(),
+    // A note node at the top of each Kanban column, kept with the paper's map.
+    columnNotes: {},
+    // The column whose note is being written.
+    noteEditingId: "",
+    selected: new Set(),
+    // The link (by its child card's id) selected for disconnecting.
+    selectedLinkId: "",
+    // The card whose title is being written.
+    titleEditingId: "",
+    // The card whose highlight's comment is being written.
+    commentEditingId: "",
+    // Inline editing: what is typed so far, and where the caret goes first.
+    editDraft: null,
+    editCaret: "end",
+    primary: ROOT_ID,
+    editingId: null,
+    pan: { x: 24, y: 0 },
+    zoom: 1,
+    centered: false,
+    undo: [],
+    redo: []
+  };
+
+  // ------------------------------------------------------------ skeleton
+
+  root.classList.add("mindmap-panel");
+  // The map handles its own keys (Return sends selected cards to the AI).
+  root.dataset.keyboardScope = "mindmap";
+  root.innerHTML = "";
+  // Map / Kanban: a small switch floating on the canvas, not a toolbar.
+  const viewSwitch = el("div", "mindmap-switch");
+  viewSwitch.setAttribute("role", "tablist");
+  const mapTab = switchButton("Map", "map");
+  const kanbanTab = switchButton("Kanban", "kanban");
+  viewSwitch.append(mapTab, kanbanTab);
+
+  const canvas = el("div", "mindmap-canvas");
+  canvas.tabIndex = 0;
+  canvas.title = "Double-click a blank spot to add a card";
+  const stage = el("div", "mindmap-stage");
+  const links = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  links.classList.add("mindmap-links");
+  const cards = el("div", "mindmap-cards");
+  stage.append(links, cards);
+  canvas.append(stage);
+
+  const kanban = el("div", "mindmap-kanban");
+  // Display options for the Kanban, behind an icon at its top right.
+  const kanbanOptionsButton = el("button", "mindmap-kanban-options-button");
+  kanbanOptionsButton.type = "button";
+  kanbanOptionsButton.title = "Display options";
+  kanbanOptionsButton.setAttribute("aria-label", "Display options");
+  kanbanOptionsButton.setAttribute("aria-haspopup", "menu");
+  const kanbanOptionsMenu = el("div", "mindmap-context-menu mindmap-kanban-options");
+  kanbanOptionsMenu.hidden = true;
+  kanbanOptionsMenu.setAttribute("role", "menu");
+  const empty = el("div", "mindmap-empty");
+  const dropMark = el("div", "mindmap-drop-mark");
+  dropMark.hidden = true;
+  root.append(canvas, kanban, viewSwitch, kanbanOptionsButton, kanbanOptionsMenu, empty, dropMark);
+
+  function renderKanbanOptions() {
+    const options = [
+      { key: "titles", label: "Show card titles" },
+      { key: "comments", label: "Show comments" }
+    ];
+    kanbanOptionsMenu.replaceChildren(...options.map((option) => {
+      const item = el("button", "mindmap-context-item mindmap-check-item");
+      item.type = "button";
+      item.setAttribute("role", "menuitemcheckbox");
+      item.setAttribute("aria-checked", String(state.kanbanDisplay[option.key]));
+      const box = el("span", "mindmap-check-box");
+      box.setAttribute("aria-hidden", "true");
+      const label = el("span");
+      label.textContent = option.label;
+      item.append(box, label);
+      item.addEventListener("click", () => {
+        state.kanbanDisplay = { ...state.kanbanDisplay, [option.key]: !state.kanbanDisplay[option.key] };
+        chrome.storage.local.set({ [KANBAN_DISPLAY_KEY]: state.kanbanDisplay }).catch(() => {});
+        renderKanbanOptions();
+        render();
+      });
+      return item;
+    }));
+  }
+
+  kanbanOptionsButton.addEventListener("click", () => {
+    const open = kanbanOptionsMenu.hidden;
+    if (open) renderKanbanOptions();
+    kanbanOptionsMenu.hidden = !open;
+    kanbanOptionsButton.classList.toggle("active", open);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (kanbanOptionsMenu.hidden || kanbanOptionsMenu.contains(event.target) || kanbanOptionsButton.contains(event.target)) return;
+    kanbanOptionsMenu.hidden = true;
+    kanbanOptionsButton.classList.remove("active");
+  }, true);
+
+  function switchButton(label, view) {
+    const button = el("button", "mindmap-switch-option");
+    button.type = "button";
+    button.textContent = label;
+    button.setAttribute("role", "tab");
+    button.addEventListener("click", () => setView(view));
+    return button;
+  }
+
+  function el(tag, className) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    return element;
+  }
+
+  // ------------------------------------------------------------ data
+
+  const snapshot = () => ({
+    nodes: state.nodes.map((node) => ({ ...node })),
+    annotations: [...state.annotations.values()].map((annotation) => ({ ...annotation, rects: annotation.rects.map((rect) => ({ ...rect })) }))
+  });
+
+  async function load({ keepHistory = true, external = false } = {}) {
+    if (!state.documentKey) return;
+    const before = keepHistory && external && (state.nodes.length || state.annotations.size) ? snapshot() : null;
+    const documentKey = state.documentKey;
+    const notes = await getReaderNotes(documentKey);
+    if (documentKey !== state.documentKey) return;
+    // A change made in the Reader can be undone here like any other.
+    if (before && JSON.stringify(before.nodes) + JSON.stringify(before.annotations) !==
+        JSON.stringify(notes.nodes) + JSON.stringify(notes.annotations)) {
+      pushHistory(before);
+    }
+    state.nodes = notes.nodes;
+    state.loaded = true;
+    state.annotations = new Map(notes.annotations.map((annotation) => [annotation.id, annotation]));
+    state.rootTitle = notes.map?.rootTitle || "";
+    state.columnNotes = notes.map?.columnNotes && typeof notes.map.columnNotes === "object" ? notes.map.columnNotes : {};
+    const areaIds = notes.annotations.filter((annotation) => annotation.kind === "area").map((annotation) => annotation.id);
+    state.images = areaIds.length ? await getAnnotationImages(areaIds) : new Map();
+    const ids = new Set(state.nodes.map((node) => node.id));
+    state.selected = new Set([...state.selected].filter((id) => ids.has(id)));
+    if (state.primary !== ROOT_ID && !ids.has(state.primary)) state.primary = [...state.selected][0] || ROOT_ID;
+    render();
+  }
+
+  function pushHistory(entry) {
+    state.undo.push(entry);
+    if (state.undo.length > MAX_HISTORY) state.undo.shift();
+    state.redo = [];
+  }
+
+  // Every change goes through here: it can be undone, the paper's PDF is kept
+  // (or let go) with the map, and the Reader redraws its highlights.
+  async function commit(changes, { select = null } = {}) {
+    if (!state.documentKey) return;
+    pushHistory(snapshot());
+    try {
+      await writeReaderNotes(changes);
+      await afterWrite();
+    } catch (error) {
+      onError?.(error);
+    }
+    if (select !== null) selectOnly(select, { render: false });
+    await load({ keepHistory: false });
+  }
+
+  async function afterWrite() {
+    await syncMindMapPdf(state.documentKey).catch((error) => {
+      console.debug("[Paper Toaster] Could not update the saved PDF for this mind map", error);
+    });
+    chrome.runtime.sendMessage({ type: MessageType.READER_NOTES_CHANGED, documentKey: state.documentKey, source: "panel" }).catch(() => {});
+  }
+
+  async function restore(from, to) {
+    const entry = from.pop();
+    if (!entry) return;
+    to.push(snapshot());
+    await restoreReaderNotes(state.documentKey, entry);
+    await afterWrite();
+    await load({ keepHistory: false });
+  }
+
+  const undo = () => restore(state.undo, state.redo);
+  const redo = () => restore(state.redo, state.undo);
+
+  // ------------------------------------------------------------ selection
+
+  function persistSelection() {
+    const key = state.documentKey;
+    if (!key || !chrome.storage.session) return;
+    chrome.storage.session.get(MIND_MAP_SELECTION_KEY).then((stored) => {
+      const map = { ...(stored?.[MIND_MAP_SELECTION_KEY] || {}), [key]: state.primary };
+      return chrome.storage.session.set({ [MIND_MAP_SELECTION_KEY]: map });
+    }).catch(() => {});
+  }
+
+  function selectOnly(nodeId, { render: shouldRender = true } = {}) {
+    state.primary = nodeId || ROOT_ID;
+    state.selected = new Set(nodeId ? [nodeId] : []);
+    persistSelection();
+    if (shouldRender) renderSelection();
+  }
+
+  function toggleSelected(nodeId) {
+    if (!nodeId) return selectOnly(ROOT_ID);
+    if (state.selected.has(nodeId)) state.selected.delete(nodeId);
+    else state.selected.add(nodeId);
+    state.primary = state.selected.has(nodeId) ? nodeId : [...state.selected].at(-1) || ROOT_ID;
+    persistSelection();
+    renderSelection();
+  }
+
+  function renderSelection() {
+    root.querySelectorAll("[data-node-id]").forEach((element) => {
+      const id = element.dataset.nodeId;
+      const selected = id === ROOT_ID ? state.primary === ROOT_ID && !state.selected.size : state.selected.has(id);
+      element.classList.toggle("selected", selected);
+      element.classList.toggle("primary", id === state.primary);
+    });
+  }
+
+  // The cards to act on: the selection, without cards already inside another selected card.
+  function getActionIds() {
+    const ids = [...state.selected];
+    const children = groupChildren(state.nodes);
+    const inside = new Set();
+    const visit = (id) => (children.get(id) || []).forEach((child) => {
+      inside.add(child.id);
+      visit(child.id);
+    });
+    ids.forEach(visit);
+    return ids.filter((id) => !inside.has(id));
+  }
+
+  // ------------------------------------------------------------ actions
+
+  async function addCard(where, { text = "", annotationId = "", parentId = null, index = null, side = null } = {}) {
+    if (!state.inLibrary) return;
+    let targetParent = parentId;
+    let targetIndex = index;
+    if (targetParent === null) {
+      if (where === "sibling" && state.primary !== ROOT_ID) {
+        const position = getNodePosition(state.nodes, state.primary);
+        if (position?.parentId === FLOATING_KEY) {
+          // A floating card's sibling floats just below it.
+          const current = state.nodes.find((node) => node.id === state.primary);
+          return addFloatingCard(current.x, current.y + (state.layout?.boxes.get(current.id)?.height || 40) + 16, { text, annotationId });
+        }
+        targetParent = position?.parentId || ROOT_ID;
+        targetIndex = position ? position.index + 1 : null;
+        // A sibling of a first-level card stays on its side of the title.
+        if (!targetParent && !side) side = state.nodes.find((node) => node.id === state.primary)?.side || null;
+      } else {
+        targetParent = state.primary;
+      }
+    }
+    const node = createNodeAt(state.nodes, { documentKey: state.documentKey, parentId: targetParent, index: targetIndex, annotationId, text });
+    if (!targetParent && side === "left") node.side = "left";
+    const parent = state.nodes.find((item) => item.id === targetParent);
+    const putNodes = parent?.collapsed ? [node, { ...parent, collapsed: false, updatedAt: Date.now() }] : [node];
+    await commit({ putNodes }, { select: node.id });
+    if (!annotationId) startEditing(node.id);
+    return node;
+  }
+
+  // A card on its own at (x, y) in map coordinates.
+  async function addFloatingCard(x, y, { text = "", annotationId = "" } = {}) {
+    if (!state.inLibrary) return null;
+    const node = createFloatingNode({ documentKey: state.documentKey, x, y, text, annotationId });
+    await commit({ putNodes: [node] }, { select: node.id });
+    if (!annotationId) startEditing(node.id);
+    return node;
+  }
+
+  // Delete (or Backspace) removes the selected cards and the cards under them,
+  // and keeps their highlights in the PDF. Pressed again quickly, it removes
+  // those highlights too. Both can be undone.
+  let lastDeletion = null;
+  const DOUBLE_DELETE_MS = 450;
+
+  async function deleteSelected() {
+    if (lastDeletion && Date.now() - lastDeletion.at < DOUBLE_DELETE_MS) {
+      const { annotationIds } = lastDeletion;
+      lastDeletion = null;
+      if (annotationIds.length) await commit({ deleteAnnotationIds: annotationIds });
+      return;
+    }
+    const ids = getActionIds();
+    if (!ids.length) return;
+    const deletion = collectDeletion(state.nodes, ids);
+    const position = getNodePosition(state.nodes, ids[0]);
+    const next = position?.parentId === FLOATING_KEY
+      ? ROOT_ID
+      : position?.siblings.filter((item) => !ids.includes(item.id))[Math.max(0, position.index - 1)]?.id || position?.parentId || ROOT_ID;
+    lastDeletion = { at: Date.now(), annotationIds: deletion.annotationIds };
+    await commit({ deleteNodeIds: deletion.nodeIds }, { select: next });
+  }
+
+  async function updateNode(nodeId, changes) {
+    const node = state.nodes.find((item) => item.id === nodeId);
+    if (node) await commit({ putNodes: [{ ...node, ...changes, updatedAt: Date.now() }] });
+  }
+
+  // Disconnecting a link frees the card below it, where it stands now.
+  async function disconnectLink(childId) {
+    const box = state.layout?.boxes.get(childId);
+    const floated = floatNode(state.nodes, childId, box?.x ?? 0, box?.y ?? 0);
+    state.selectedLinkId = "";
+    if (floated) await commit({ putNodes: [floated] }, { select: childId });
+  }
+
+  // Several selected cards go to the AI chat as quotes.
+  // Every selected card counts, even one inside another selected card.
+  function askAboutSelectedCards() {
+    const items = [...state.selected].map((id) => {
+      const node = state.nodes.find((item) => item.id === id);
+      const annotation = state.annotations.get(node?.annotationId);
+      const parts = [node?.title, getNodeText(node, state.annotations), annotation?.note ? `Note: ${annotation.note}` : ""]
+        .filter(Boolean);
+      if (!parts.length && annotation?.kind === "area") parts.push(`[Area selected on page ${annotation.page}]`);
+      return { id: `card:${id}`, text: parts.join("\n") };
+    }).filter((item) => item.text);
+    if (items.length) onAskAboutCards?.(items);
+  }
+
+  async function toggleCollapsed(nodeId) {
+    const node = state.nodes.find((item) => item.id === nodeId);
+    if (!node || !getChildren(state.nodes, nodeId).length) return;
+    await commit({ putNodes: [{ ...node, collapsed: !node.collapsed, updatedAt: Date.now() }] });
+  }
+
+  // `side` ("left"/"right") applies to cards placed directly under the title.
+  async function moveCards(nodeIds, parentId, index, side = null) {
+    let nodes = state.nodes;
+    const putNodes = [];
+    let position = index;
+    for (const id of nodeIds) {
+      const moved = moveNode(nodes, id, parentId, position);
+      if (!moved) continue;
+      if (!parentId && side) moved.side = side;
+      nodes = nodes.map((node) => node.id === id ? moved : node);
+      putNodes.push(moved);
+      if (position !== null) position = getNodePosition(nodes, id).index + 1;
+    }
+    const parent = state.nodes.find((node) => node.id === parentId);
+    if (parent?.collapsed && putNodes.length) putNodes.push({ ...parent, collapsed: false, updatedAt: Date.now() });
+    if (putNodes.length) await commit({ putNodes });
+  }
+
+  // Frees cards from the tree (or moves floating ones) so they sit at a spot
+  // on the canvas; several cards keep their offsets from the first.
+  async function floatCards(nodeIds, x, y) {
+    const now = Date.now();
+    let nodes = state.nodes;
+    const putNodes = [];
+    const first = state.layout?.boxes.get(nodeIds[0]);
+    for (const id of nodeIds) {
+      const box = state.layout?.boxes.get(id);
+      const offsetX = box && first ? box.x - first.x : 0;
+      const offsetY = box && first ? box.y - first.y : putNodes.length * 50;
+      const floated = floatNode(nodes, id, x + offsetX, y + offsetY, now);
+      if (!floated) continue;
+      nodes = nodes.map((node) => node.id === id ? floated : node);
+      putNodes.push(floated);
+    }
+    if (putNodes.length) await commit({ putNodes });
+  }
+
+  function jumpTo(nodeId) {
+    const node = state.nodes.find((item) => item.id === nodeId);
+    if (node?.annotationId) jumpToAnnotation(node.annotationId);
+  }
+
+  function jumpToAnnotation(annotationId) {
+    chrome.runtime.sendMessage({
+      type: MessageType.READER_JUMP_TO_ANNOTATION,
+      documentKey: state.annotations.get(annotationId)?.documentKey || state.documentKey,
+      annotationId
+    }).catch(() => {});
+  }
+
+  // Editing happens on the text itself: the same element becomes editable, so
+  // nothing moves. `caret` is a screen point (where it was double-clicked),
+  // "end" or "all".
+  function startEditing(nodeId, { caret = "end" } = {}) {
+    state.titleEditingId = "";
+    state.commentEditingId = "";
+    state.editingId = nodeId;
+    state.editCaret = caret;
+    render();
+  }
+
+  async function finishEditing(nodeId, value, commitChange) {
+    if (state.editingId !== nodeId) return;
+    state.editingId = null;
+    const text = String(value || "").replace(/\s+/g, " ").trim();
+    if (nodeId === ROOT_ID) {
+      if (commitChange && text !== (state.rootTitle || state.title)) {
+        await saveMindMap(state.documentKey, { rootTitle: text === state.title ? "" : text });
+        state.rootTitle = text === state.title ? "" : text;
+      }
+      render();
+      return;
+    }
+    const node = state.nodes.find((item) => item.id === nodeId);
+    if (!node) return render();
+    const current = getNodeText(node, state.annotations);
+    // A hand-made card left empty is not worth keeping.
+    if (!text && !node.annotationId && !getChildren(state.nodes, nodeId).length) {
+      await commit({ deleteNodeIds: [nodeId] }, { select: node.parentId || ROOT_ID });
+      // Adding the card and dropping it again leaves nothing to undo.
+      state.undo.pop();
+      state.undo.pop();
+      render();
+      return;
+    }
+    if (commitChange && text !== current) {
+      // A card's own text sits over its highlight's quote; clearing it shows the quote again.
+      const annotationText = state.annotations.get(node.annotationId)?.text || "";
+      await commit({ putNodes: [{ ...node, text: text === annotationText ? "" : text, updatedAt: Date.now() }] });
+      return;
+    }
+    render();
+  }
+
+  // ------------------------------------------------------------ rendering
+
+  // A card's title sits on top of it, like a MarginNote card header.
+  function createCardHeader(node) {
+    if (state.titleEditingId === node.id) {
+      const header = el("div", "mindmap-card-header");
+      makeInlineEditable(header, {
+        key: `title:${node.id}`,
+        value: node.title || "",
+        placeholder: "Card title",
+        multiline: false,
+        onFinish: async (save, value) => {
+          state.titleEditingId = "";
+          const title = value.replace(/\s+/g, " ").trim().slice(0, 200);
+          if (save && title !== (node.title || "")) await updateNode(node.id, { title });
+          else render();
+          canvas.focus({ preventScroll: true });
+        }
+      });
+      return header;
+    }
+    if (!node.title) return null;
+    const header = el("div", "mindmap-card-header");
+    header.textContent = node.title;
+    return header;
+  }
+
+  // Makes `element` editable where it stands: no field, no frame. Enter saves
+  // (Shift+Enter breaks a line where that is allowed), Escape cancels, and
+  // clicking elsewhere saves. What is typed survives a re-render.
+  function makeInlineEditable(element, { key, value, placeholder = "", multiline = true, onFinish }) {
+    const draft = state.editDraft?.key === key ? state.editDraft.text : null;
+    element.textContent = draft ?? value;
+    element.classList.remove("placeholder", "folded");
+    element.classList.add("inline-editing");
+    element.dataset.editKey = key;
+    element.dataset.placeholder = placeholder;
+    element.contentEditable = "plaintext-only";
+    if (element.contentEditable !== "plaintext-only") element.contentEditable = "true";
+    element.spellcheck = false;
+    let done = false;
+    const read = () => element.innerText.replace(/\n$/, "");
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      const text = read();
+      state.editDraft = null;
+      void onFinish(save, text);
+    };
+    element.addEventListener("input", () => {
+      state.editDraft = { key, text: read() };
+      // An emptied element shows its placeholder again.
+      if (!element.textContent) element.replaceChildren();
+    });
+    element.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.isComposing) return;
+      if (event.key === "Enter" && (!event.shiftKey || !multiline)) {
+        event.preventDefault();
+        finish(true);
+        canvas.focus({ preventScroll: true });
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        finish(false);
+        canvas.focus({ preventScroll: true });
+      }
+    });
+    element.addEventListener("pointerdown", (event) => event.stopPropagation());
+    element.addEventListener("dblclick", (event) => event.stopPropagation());
+    element.addEventListener("blur", () => {
+      // Removed by a re-render: the next render puts the edit back.
+      if (element.isConnected) finish(true);
+    });
+  }
+
+  // After a render, focuses the element being edited and puts the caret where
+  // the user double-clicked (or at the end, or around everything).
+  function focusInlineEdit() {
+    const element = root.querySelector("[data-edit-key]");
+    if (!element || document.activeElement === element) return;
+    element.focus({ preventScroll: true });
+    const caret = state.editCaret;
+    state.editCaret = "end";
+    const selection = window.getSelection();
+    const range = document.createRange();
+    let placed = false;
+    if (caret && typeof caret === "object") {
+      const position = document.caretPositionFromPoint?.(caret.x, caret.y);
+      const node = position?.offsetNode;
+      if (node && element.contains(node)) {
+        range.setStart(node, position.offset);
+        range.collapse(true);
+        placed = true;
+      }
+    }
+    if (!placed) {
+      range.selectNodeContents(element);
+      if (caret !== "all") range.collapse(false);
+    }
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  function createCommentCard(node, annotation) {
+    const comment = el("div", "mindmap-card-comment");
+    comment.dataset.color = annotation.style === "underline" ? "red" : annotation.color;
+    if (state.commentEditingId === node.id) {
+      makeInlineEditable(comment, {
+        key: `comment:${node.id}`,
+        value: annotation.note || "",
+        placeholder: "Comment…",
+        onFinish: async (save, value) => {
+          state.commentEditingId = "";
+          const note = value.trim();
+          if (save && note !== (annotation.note || "")) {
+            await commit({ putAnnotations: [{ ...annotation, note, updatedAt: Date.now() }] });
+          } else {
+            render();
+          }
+          canvas.focus({ preventScroll: true });
+        }
+      });
+      return comment;
+    }
+    comment.textContent = annotation.note;
+    comment.title = "Double-click to edit the comment";
+    comment.addEventListener("dblclick", (event) => {
+      event.stopPropagation();
+      startCommentEditing(node.id, { x: event.clientX, y: event.clientY });
+    });
+    return comment;
+  }
+
+  function startCommentEditing(nodeId, caret = "end") {
+    state.editingId = null;
+    state.titleEditingId = "";
+    state.commentEditingId = nodeId;
+    state.editCaret = caret;
+    render();
+  }
+
+  function createCardContent(node) {
+    const fragment = document.createDocumentFragment();
+    const annotation = state.annotations.get(node.annotationId);
+    const header = createCardHeader(node);
+    if (header) fragment.append(header);
+    if (annotation?.kind === "area") {
+      const image = state.images.get(annotation.id);
+      if (image?.dataUrl) {
+        const img = el("img", "mindmap-card-image");
+        img.src = image.dataUrl;
+        img.alt = "Area selected in the PDF";
+        img.draggable = false;
+        // Area cards are resized on the canvas; the width is kept on the card.
+        if (Number(node.imageWidth) > 0) img.style.width = `${node.imageWidth}px`;
+        fragment.append(img);
+        const handle = el("span", "mindmap-resize");
+        handle.title = "Drag to resize";
+        handle.dataset.resize = node.id;
+        fragment.append(handle);
+      } else {
+        const placeholder = el("div", "mindmap-card-placeholder");
+        placeholder.textContent = "Open the paper to load this image";
+        fragment.append(placeholder);
+      }
+    }
+    const text = getNodeText(node, state.annotations);
+    const editing = state.editingId === node.id;
+    if (text || annotation?.kind !== "area" || editing) {
+      const body = el("div", "mindmap-card-text");
+      body.textContent = text || "Empty card";
+      body.classList.toggle("placeholder", !text);
+      // Cards show their whole text unless folded from the right-click menu.
+      body.classList.toggle("folded", Boolean(node.folded));
+      if (editing) {
+        makeInlineEditable(body, {
+          key: `text:${node.id}`,
+          value: text,
+          placeholder: "Type a note…",
+          onFinish: (save, value) => finishEditing(node.id, value, save)
+        });
+      }
+      fragment.append(body);
+    }
+    // The highlight's comment (the sticky in the PDF's margin) is a small
+    // card nested inside this one.
+    if (annotation && (annotation.note || state.commentEditingId === node.id)) {
+      fragment.append(createCommentCard(node, annotation));
+    }
+    if (annotation) {
+      const meta = el("button", "mindmap-card-jump");
+      meta.type = "button";
+      meta.textContent = `p.${annotation.page} ↗`;
+      meta.title = "Go to this place in the PDF (double-click the card)";
+      meta.addEventListener("click", (event) => {
+        event.stopPropagation();
+        jumpTo(node.id);
+      });
+      meta.addEventListener("pointerdown", (event) => event.stopPropagation());
+      fragment.append(meta);
+    }
+    return fragment;
+  }
+
+  function createRootContent() {
+    const text = el("div", "mindmap-card-text");
+    const title = state.rootTitle || state.title;
+    text.textContent = title || "Untitled paper";
+    if (state.editingId === ROOT_ID) {
+      makeInlineEditable(text, {
+        key: "text:root",
+        value: title,
+        placeholder: "Paper title",
+        multiline: false,
+        onFinish: (save, value) => finishEditing(ROOT_ID, value, save)
+      });
+    }
+    return text;
+  }
+
+  function applyCardColor(element, node) {
+    const annotation = state.annotations.get(node.annotationId);
+    element.dataset.color = annotation?.color || "none";
+    element.dataset.kind = annotation?.kind || "note";
+  }
+
+  // Screen point to map coordinates (before pan and zoom).
+  function toMapPoint(clientX, clientY) {
+    const bounds = canvas.getBoundingClientRect();
+    return {
+      x: (clientX - bounds.left - state.pan.x) / state.zoom,
+      y: (clientY - bounds.top - state.pan.y) / state.zoom
+    };
+  }
+
+  function renderMap() {
+    const children = groupChildren(state.nodes);
+    const elements = new Map();
+    const rootCard = el("div", "mindmap-card mindmap-root");
+    rootCard.dataset.nodeId = ROOT_ID;
+    rootCard.append(createRootContent());
+    elements.set(ROOT_ID, rootCard);
+
+    const createCard = (node) => {
+      const card = el("div", "mindmap-card");
+      card.dataset.nodeId = node.id;
+      card.classList.toggle("floating", isFloating(node));
+      // Cards typed by hand can be dark and in a handwritten font.
+      if (!node.annotationId) {
+        card.classList.toggle("dark", node.theme === "dark");
+        card.classList.toggle("handwritten", Boolean(node.handwritten));
+      }
+      applyCardColor(card, node);
+      card.append(createCardContent(node));
+      const count = (children.get(node.id) || []).length;
+      if (count) {
+        const toggle = el("button", "mindmap-collapse");
+        toggle.type = "button";
+        toggle.textContent = node.collapsed ? String(count) : "−";
+        toggle.title = node.collapsed ? `Show ${count} card${count === 1 ? "" : "s"}` : "Collapse";
+        toggle.addEventListener("pointerdown", (event) => event.stopPropagation());
+        toggle.addEventListener("click", (event) => {
+          event.stopPropagation();
+          toggleCollapsed(node.id);
+        });
+        card.append(toggle);
+      }
+      return card;
+    };
+    const visit = (parentId) => {
+      for (const node of children.get(parentId) || []) {
+        elements.set(node.id, createCard(node));
+        if (!node.collapsed) visit(node.id);
+      }
+    };
+    visit(ROOT_ID);
+    const floating = children.get(FLOATING_KEY) || [];
+    for (const node of floating) {
+      elements.set(node.id, createCard(node));
+      if (!node.collapsed) visit(node.id);
+    }
+    cards.replaceChildren(...elements.values());
+
+    // Cards are measured where they stand, then placed: the paper's tree from
+    // the root, and each floating card's own little tree from where it sits.
+    const sizes = new Map([...elements].map(([id, element]) => [id, { width: element.offsetWidth, height: element.offsetHeight }]));
+    const getSize = (id) => sizes.get(id) || { width: 0, height: 0 };
+    const getKids = (id) => {
+      const node = id === ROOT_ID ? null : state.nodes.find((item) => item.id === id);
+      return node?.collapsed ? [] : (children.get(id) || []).map((child) => child.id);
+    };
+    // First-level cards marked "left" grow to the left of the title.
+    const tree = layoutTwoSidedMindMap({
+      rootId: ROOT_ID,
+      getChildren: getKids,
+      getSize,
+      isLeft: (id) => state.nodes.find((node) => node.id === id)?.side === "left"
+    });
+    const boxes = new Map(tree.boxes);
+    const allLinks = [...tree.links];
+    for (const node of floating) {
+      const sub = layoutMindMap({ rootId: node.id, getChildren: getKids, getSize, padding: 0 });
+      const own = sub.boxes.get(node.id);
+      const dx = (Number(node.x) || 0) - own.x;
+      const dy = (Number(node.y) || 0) - own.y;
+      for (const [id, box] of sub.boxes) boxes.set(id, { ...box, x: box.x + dx, y: box.y + dy });
+      for (const link of sub.links) allLinks.push({ ...link, x1: link.x1 + dx, y1: link.y1 + dy, x2: link.x2 + dx, y2: link.y2 + dy });
+    }
+    let width = tree.width;
+    let height = tree.height;
+    for (const [id, box] of boxes) {
+      const element = elements.get(id);
+      element.style.left = `${box.x}px`;
+      element.style.top = `${box.y}px`;
+      // Cards on the left keep their collapse button on their outer side.
+      element.classList.toggle("left-side", box.side === "left");
+      width = Math.max(width, box.x + box.width);
+      height = Math.max(height, box.y + box.height);
+    }
+    links.setAttribute("width", String(Math.max(1, width)));
+    links.setAttribute("height", String(Math.max(1, height)));
+    // Each link has a wide invisible twin that takes clicks, so it can be
+    // selected and deleted to disconnect the card below it.
+    links.replaceChildren(...allLinks.flatMap((link) => {
+      const d = getLinkPath(link.x1, link.y1, link.x2, link.y2);
+      const node = state.nodes.find((item) => item.id === link.to);
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", d);
+      // Its ends, kept so a drag can redraw it as the cards move.
+      Object.assign(path.dataset, { from: link.from, to: link.to, x1: link.x1, y1: link.y1, x2: link.x2, y2: link.y2 });
+      path.classList.add("mindmap-link");
+      path.classList.toggle("selected", state.selectedLinkId === link.to);
+      path.dataset.color = state.annotations.get(node?.annotationId)?.color || "none";
+      const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      hit.setAttribute("d", d);
+      hit.classList.add("mindmap-link-hit");
+      hit.dataset.linkId = link.to;
+      Object.assign(hit.dataset, { from: link.from, to: link.to, x1: link.x1, y1: link.y1, x2: link.x2, y2: link.y2 });
+      return [path, hit];
+    }));
+    stage.style.width = `${width}px`;
+    stage.style.height = `${height}px`;
+    state.layout = { boxes, width, height };
+    // Centered once, after the paper's cards have loaded.
+    if (!state.centered && state.loaded && canvas.clientHeight) {
+      const rootBox = boxes.get(ROOT_ID);
+      // With a left side, open with its outermost cards in view.
+      const leftmost = Math.min(rootBox.x, tree.minX);
+      // Some room is left of the title, so a branch can be dropped there.
+      const leftRoom = leftmost < rootBox.x ? 24 : Math.min(120, canvas.clientWidth * 0.18);
+      state.pan = { x: leftRoom - (leftmost - 16) * state.zoom, y: canvas.clientHeight / 2 - (rootBox.y + rootBox.height / 2) * state.zoom };
+      state.centered = true;
+    }
+    applyTransform();
+  }
+
+  // Long, flat handles: a link leaves and enters its cards level and does its
+  // turn in a short, steep stretch between them, not as a diagonal. On the
+  // left side it runs right to left.
+  function getLinkPath(x1, y1, x2, y2) {
+    const span = x2 - x1;
+    const reach = Math.sign(span || 1) * Math.max(8, Math.abs(span) * 0.92);
+    return `M ${x1} ${y1} C ${x1 + reach} ${y1}, ${x2 - reach} ${y2}, ${x2} ${y2}`;
+  }
+
+  // While cards are dragged, the links at their ends move with them.
+  function redrawLinksForMove(movingIds, ox, oy) {
+    links.querySelectorAll("path[data-to]").forEach((path) => {
+      const fromMoves = movingIds.has(path.dataset.from);
+      const toMoves = movingIds.has(path.dataset.to);
+      if (!fromMoves && !toMoves && !path.dataset.shifted) return;
+      const x1 = Number(path.dataset.x1) + (fromMoves ? ox : 0);
+      const y1 = Number(path.dataset.y1) + (fromMoves ? oy : 0);
+      const x2 = Number(path.dataset.x2) + (toMoves ? ox : 0);
+      const y2 = Number(path.dataset.y2) + (toMoves ? oy : 0);
+      path.setAttribute("d", getLinkPath(x1, y1, x2, y2));
+      path.dataset.shifted = fromMoves || toMoves ? "1" : "";
+    });
+  }
+
+  function applyTransform() {
+    stage.style.transform = `translate(${state.pan.x}px, ${state.pan.y}px) scale(${state.zoom})`;
+  }
+
+  function revealNode(nodeId) {
+    if (state.view !== "map") return;
+    const box = state.layout?.boxes.get(nodeId);
+    if (!box || !canvas.clientWidth) return;
+    const left = box.x * state.zoom + state.pan.x;
+    const top = box.y * state.zoom + state.pan.y;
+    const right = left + box.width * state.zoom;
+    const bottom = top + box.height * state.zoom;
+    if (left < 12) state.pan.x += 12 - left;
+    else if (right > canvas.clientWidth - 12) state.pan.x -= right - (canvas.clientWidth - 12);
+    if (top < 12) state.pan.y += 12 - top;
+    else if (bottom > canvas.clientHeight - 12) state.pan.y -= bottom - (canvas.clientHeight - 12);
+    applyTransform();
+  }
+
+  // Every annotation in the paper, one column per color, in reading order.
+  // Cards cannot change columns here; colors change in the PDF.
+  function renderKanban() {
+    const mapped = new Set(state.nodes.map((node) => node.annotationId).filter(Boolean));
+    const nodeByAnnotation = new Map(state.nodes.filter((node) => node.annotationId).map((node) => [node.annotationId, node]));
+    const annotations = [...state.annotations.values()].sort((left, right) => {
+      const a = left.rects[0];
+      const b = right.rects[0];
+      return ((a?.page || left.page) - (b?.page || right.page)) || ((b?.y2 || 0) - (a?.y2 || 0)) || ((a?.x1 || 0) - (b?.x1 || 0));
+    });
+    const columns = [...KANBAN_COLUMNS].sort((left, right) => state.kanbanOrder.indexOf(left.id) - state.kanbanOrder.indexOf(right.id));
+    kanban.replaceChildren(...columns.map((column) => {
+      const items = annotations.filter((annotation) => (
+        column.id === "underline"
+          ? annotation.style === "underline"
+          : annotation.style !== "underline" && annotation.color === column.id
+      ));
+      const section = el("section", "kanban-column");
+      section.dataset.color = column.id === "underline" ? "red" : column.id;
+      section.dataset.columnId = column.id;
+      const heading = el("h3", "kanban-heading");
+      heading.draggable = true;
+      heading.title = "Drag to reorder columns";
+      const name = el("span", "kanban-heading-name");
+      name.textContent = column.label;
+      const count = el("span", "kanban-heading-count");
+      count.textContent = String(items.length);
+      heading.append(name, count);
+      const list = el("div", "kanban-list");
+      list.append(...items.map((annotation) => createKanbanItem(annotation, mapped.has(annotation.id), nodeByAnnotation.get(annotation.id))));
+      // One note node for the whole column, above its cards.
+      section.append(heading, createColumnNote(column.id), list);
+      return section;
+    }));
+  }
+
+  function createKanbanItem(annotation, inMap, node = null) {
+    const item = el("div", "kanban-item");
+    item.classList.toggle("unmapped", !inMap);
+    item.dataset.annotationId = annotation.id;
+    item.dataset.color = annotation.style === "underline" ? "red" : annotation.color;
+    item.title = inMap ? "Go to this place in the PDF" : "Not in the mind map yet · click to go to it in the PDF";
+    // The title of its card in the map, when the options show titles.
+    if (state.kanbanDisplay.titles && node?.title) {
+      const header = el("div", "mindmap-card-header");
+      header.textContent = node.title;
+      item.append(header);
+    }
+    if (annotation.kind === "area") {
+      const image = state.images.get(annotation.id);
+      if (image?.dataUrl) {
+        const img = el("img", "mindmap-card-image");
+        img.src = image.dataUrl;
+        img.alt = "Area selected in the PDF";
+        img.draggable = false;
+        item.append(img);
+      } else {
+        const placeholder = el("div", "mindmap-card-placeholder");
+        placeholder.textContent = "Area selection";
+        item.append(placeholder);
+      }
+    } else {
+      const text = el("div", "mindmap-card-text");
+      text.textContent = annotation.text || "Highlight";
+      item.append(text);
+    }
+    // Its comment, nested like in the map, when the options show comments.
+    if (state.kanbanDisplay.comments && annotation.note) {
+      const comment = el("div", "mindmap-card-comment");
+      comment.dataset.color = annotation.style === "underline" ? "red" : annotation.color;
+      comment.textContent = annotation.note;
+      item.append(comment);
+    }
+    const footer = el("div", "kanban-item-footer");
+    const page = el("span", "kanban-item-page");
+    page.textContent = `p.${annotation.page}`;
+    footer.append(page);
+    if (annotation.style === "underline") {
+      // Pushed is the to-read agent's (from Drive); Read is the user's.
+      const pushed = state.pushed.has(annotation.id);
+      const badge = el("span", `kanban-item-pushed${pushed ? " pushed" : ""}`);
+      badge.textContent = pushed ? "Pushed" : "Not pushed";
+      badge.title = pushed ? "The to-read agent has sent this to you" : "The to-read agent has not sent this yet";
+      const read = el("button", `kanban-item-read${annotation.read ? " checked" : ""}`);
+      read.type = "button";
+      read.textContent = "Read";
+      read.setAttribute("aria-pressed", String(Boolean(annotation.read)));
+      read.title = annotation.read ? "Marked as read · click to undo" : "Mark as read";
+      read.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void commit({ putAnnotations: [{ ...annotation, read: !annotation.read, updatedAt: Date.now() }] });
+      });
+      page.after(badge, read);
+    }
+    const actions = el("div", "kanban-item-actions");
+    footer.append(actions);
+    if (!inMap && state.inLibrary) {
+      const add = el("button", "kanban-item-add");
+      add.type = "button";
+      add.textContent = "+ Map";
+      add.title = "Add to the mind map, under the selected card";
+      add.addEventListener("click", (event) => {
+        event.stopPropagation();
+        addCard("child", { annotationId: annotation.id });
+      });
+      actions.append(add);
+    }
+    item.append(footer);
+    item.addEventListener("click", () => jumpToAnnotation(annotation.id));
+    return item;
+  }
+
+  function render() {
+    const hasDocument = Boolean(state.documentKey);
+    const blocked = !hasDocument || !state.inLibrary;
+    empty.hidden = !blocked;
+    empty.textContent = !hasDocument
+      ? "Open a paper to see its mind map."
+      : "Parse this paper first (light the stove), then its highlights become cards here.";
+    viewSwitch.hidden = blocked;
+    canvas.hidden = blocked || state.view !== "map";
+    kanban.hidden = blocked || state.view !== "kanban";
+    kanbanOptionsButton.hidden = blocked || state.view !== "kanban";
+    if (kanbanOptionsButton.hidden) kanbanOptionsMenu.hidden = true;
+    mapTab.setAttribute("aria-selected", String(state.view === "map"));
+    kanbanTab.setAttribute("aria-selected", String(state.view === "kanban"));
+    if (blocked || !state.visible) return;
+    if (state.view === "map") renderMap();
+    else renderKanban();
+    renderSelection();
+    if (state.view === "map") focusInlineEdit();
+  }
+
+  function setView(view) {
+    state.view = view === "kanban" ? "kanban" : "map";
+    chrome.storage.local.set({ [VIEW_KEY]: state.view }).catch(() => {});
+    render();
+  }
+
+  // The note node on top of a Kanban column: what this color means, or a
+  // summary of its highlights. Kept with the paper's map, so it syncs.
+  function createColumnNote(columnId) {
+    const text = String(state.columnNotes[columnId] || "");
+    if (state.noteEditingId === columnId) return createColumnNoteEditor(columnId, text);
+    if (!text) {
+      const add = el("button", "kanban-column-note-add");
+      add.type = "button";
+      add.textContent = "+ Column note";
+      add.title = "Write a note for this whole column";
+      add.addEventListener("click", () => startColumnNoteEditing(columnId));
+      return add;
+    }
+    const note = el("div", "kanban-column-note");
+    note.textContent = text;
+    note.title = "Click to edit the column note";
+    note.addEventListener("click", () => startColumnNoteEditing(columnId));
+    return note;
+  }
+
+  function startColumnNoteEditing(columnId) {
+    state.noteEditingId = columnId;
+    render();
+    const field = kanban.querySelector(".kanban-column-note-edit");
+    field?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
+  }
+
+  function createColumnNoteEditor(columnId, current) {
+    const field = el("textarea", "kanban-column-note-edit");
+    field.value = current;
+    field.rows = 3;
+    field.placeholder = "Note for this column…";
+    field.setAttribute("aria-label", "Column note");
+    let done = false;
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      state.noteEditingId = "";
+      const note = field.value.trim();
+      if (save && note !== current) {
+        const columnNotes = { ...state.columnNotes, [columnId]: note };
+        if (!note) delete columnNotes[columnId];
+        state.columnNotes = columnNotes;
+        await saveMindMap(state.documentKey, { columnNotes }).catch((error) => onError?.(error));
+      }
+      render();
+    };
+    field.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.isComposing) return;
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        finish(true);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        finish(false);
+      }
+    });
+    field.addEventListener("blur", () => finish(true));
+    return field;
+  }
+
+  // Kanban columns reorder by dragging their headings.
+  let draggedColumnId = "";
+  kanban.addEventListener("dragstart", (event) => {
+    const heading = event.target.closest?.(".kanban-heading");
+    if (!heading) return;
+    draggedColumnId = heading.closest(".kanban-column").dataset.columnId;
+    heading.closest(".kanban-column").classList.add("dragging");
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", draggedColumnId);
+  });
+  const clearColumnMarks = () => kanban.querySelectorAll(".drop-before, .drop-after, .dragging")
+    .forEach((column) => column.classList.remove("drop-before", "drop-after", "dragging"));
+  const getColumnDrop = (event) => {
+    const column = event.target.closest?.(".kanban-column");
+    if (!column || column.dataset.columnId === draggedColumnId) return null;
+    const bounds = column.getBoundingClientRect();
+    return { column, after: event.clientX > bounds.left + bounds.width / 2 };
+  };
+  kanban.addEventListener("dragover", (event) => {
+    if (!draggedColumnId) return;
+    event.preventDefault();
+    kanban.querySelectorAll(".drop-before, .drop-after").forEach((column) => column.classList.remove("drop-before", "drop-after"));
+    const drop = getColumnDrop(event);
+    drop?.column.classList.add(drop.after ? "drop-after" : "drop-before");
+  });
+  kanban.addEventListener("drop", (event) => {
+    if (!draggedColumnId) return;
+    event.preventDefault();
+    const drop = getColumnDrop(event);
+    if (drop) {
+      const order = state.kanbanOrder.filter((id) => id !== draggedColumnId);
+      const index = order.indexOf(drop.column.dataset.columnId) + (drop.after ? 1 : 0);
+      order.splice(index, 0, draggedColumnId);
+      state.kanbanOrder = order;
+      chrome.storage.local.set({ [KANBAN_ORDER_KEY]: order }).catch(() => {});
+    }
+    draggedColumnId = "";
+    clearColumnMarks();
+    render();
+  });
+  kanban.addEventListener("dragend", () => {
+    draggedColumnId = "";
+    clearColumnMarks();
+  });
+
+  // ------------------------------------------------------------ pointer: select, drag, pan
+
+  function getNodeElement(target) {
+    return target?.closest?.("[data-node-id]") || null;
+  }
+
+  // Where a drop would land, from the card or row under the pointer.
+  // A blank spot of the canvas is a target too: the card floats there.
+  function getDropTarget(clientX, clientY, draggedIds = []) {
+    const hit = document.elementFromPoint(clientX, clientY);
+    const element = getNodeElement(hit);
+    if (!element || !root.contains(element)) {
+      return canvas.contains(hit) ? { zone: "canvas", element: null, ...toMapPoint(clientX, clientY) } : null;
+    }
+    const id = element.dataset.nodeId;
+    const bounds = element.getBoundingClientRect();
+    const ratio = (clientY - bounds.top) / Math.max(1, bounds.height);
+    let zone = id === ROOT_ID ? "child" : ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "child";
+    if (draggedIds.includes(id)) return null;
+    for (const dragged of draggedIds) {
+      if (collectDeletion(state.nodes, [dragged]).nodeIds.includes(id)) return null;
+    }
+    if (zone === "child") {
+      // Onto the title: its left half puts the card on the left side.
+      const side = id === ROOT_ID ? (clientX < bounds.left + bounds.width / 2 ? "left" : "right") : null;
+      return { parentId: id, index: null, element, zone, side };
+    }
+    const position = getNodePosition(state.nodes.filter((node) => !draggedIds.includes(node.id) || node.id === id), id);
+    // Beside a floating card means onto it.
+    if (position?.parentId === FLOATING_KEY) return { parentId: id, index: null, element, zone: "child" };
+    if (!position) return null;
+    // Beside a first-level card means on its side of the title.
+    const side = position.parentId === ROOT_ID ? (state.nodes.find((node) => node.id === id)?.side === "left" ? "left" : "right") : null;
+    return { parentId: position.parentId, index: position.index + (zone === "after" ? 1 : 0), element, zone, side };
+  }
+
+  // Dropping a card from the tree on blank canvas on the far side of the
+  // title's center line makes it a first-level card on that side; a
+  // first-level card can also be reordered on its own side this way. The drop
+  // height picks its place among that side's cards.
+  function getSideDrop(clientX, clientY, dragIds) {
+    if (!dragIds.length || dragIds.some((id) => isFloating(state.nodes.find((node) => node.id === id)))) return null;
+    const rootElement = cards.querySelector(".mindmap-root");
+    const rootBox = state.layout?.boxes.get(ROOT_ID);
+    if (!rootElement || !rootBox) return null;
+    const bounds = rootElement.getBoundingClientRect();
+    const side = clientX < bounds.left + bounds.width / 2 ? "left" : "right";
+    const primary = state.nodes.find((node) => node.id === dragIds[0]);
+    const firstLevel = !primary?.parentId;
+    if (!firstLevel && (isOnLeftSide(primary.id) ? "left" : "right") === side) return null;
+    const point = toMapPoint(clientX, clientY);
+    const sideCards = getChildren(state.nodes, ROOT_ID)
+      .filter((node) => !dragIds.includes(node.id) && (node.side === "left" ? "left" : "right") === side);
+    const above = sideCards.filter((node) => {
+      const box = state.layout.boxes.get(node.id);
+      return box && box.y + box.height / 2 < point.y;
+    });
+    const anchor = above.at(-1) || null;
+    const all = getChildren(state.nodes, ROOT_ID).filter((node) => !dragIds.includes(node.id));
+    const index = anchor ? all.findIndex((node) => node.id === anchor.id) + 1 : (sideCards[0] ? all.findIndex((node) => node.id === sideCards[0].id) : all.length);
+    return { parentId: ROOT_ID, index, side, element: rootElement, zone: "child" };
+  }
+
+  function showDropMark(target) {
+    root.querySelectorAll(".drop-child, .drop-left, .drop-right").forEach((element) => element.classList.remove("drop-child", "drop-left", "drop-right"));
+    dropMark.hidden = true;
+    if (!target?.element) return;
+    if (target.zone === "child") {
+      target.element.classList.add(target.parentId === ROOT_ID && target.side ? `drop-${target.side}` : "drop-child");
+      return;
+    }
+    const bounds = target.element.getBoundingClientRect();
+    const base = root.getBoundingClientRect();
+    // The line takes the color of the card it lines up with.
+    dropMark.style.background = getComputedStyle(target.element).getPropertyValue("--ring").trim() || "";
+    dropMark.hidden = false;
+    dropMark.style.left = `${bounds.left - base.left}px`;
+    dropMark.style.width = `${bounds.width}px`;
+    dropMark.style.top = `${(target.zone === "before" ? bounds.top - 3 : bounds.bottom + 1) - base.top}px`;
+  }
+
+  function selectLink(childId) {
+    state.selectedLinkId = childId || "";
+    if (childId) {
+      state.selected = new Set();
+      state.primary = ROOT_ID;
+      renderSelection();
+    }
+    links.querySelectorAll(".mindmap-link").forEach((path, index) => {
+      const hit = path.nextElementSibling;
+      path.classList.toggle("selected", Boolean(childId) && hit?.dataset.linkId === childId);
+    });
+  }
+
+  // Dragging an area card's corner resizes its image.
+  function startResize(event, nodeId) {
+    const node = state.nodes.find((item) => item.id === nodeId);
+    const image = cards.querySelector(`.mindmap-card[data-node-id="${CSS.escape(nodeId)}"] .mindmap-card-image`);
+    if (!node || !image) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = image.getBoundingClientRect().width / state.zoom;
+    let width = startWidth;
+    const move = (moveEvent) => {
+      width = Math.max(60, Math.min(640, startWidth + (moveEvent.clientX - startX) / state.zoom));
+      image.style.width = `${width}px`;
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      if (Math.abs(width - startWidth) >= 2) updateNode(nodeId, { imageWidth: Math.round(width) });
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+  }
+
+  // ---- Right-click menu on a card
+  const contextMenu = el("div", "mindmap-context-menu");
+  contextMenu.hidden = true;
+  contextMenu.setAttribute("role", "menu");
+  root.append(contextMenu);
+
+  function hideContextMenu() {
+    contextMenu.hidden = true;
+  }
+
+  function showContextMenu(nodeId, clientX, clientY) {
+    const node = state.nodes.find((item) => item.id === nodeId);
+    if (!node) return;
+    if (!state.selected.has(nodeId)) selectOnly(nodeId);
+    const hasChildren = getChildren(state.nodes, nodeId).length > 0;
+    const annotation = state.annotations.get(node.annotationId);
+    // Grouped: what the card says, how it shows, how it looks, where it came from.
+    const groups = [
+      [
+        { icon: "heading", label: node.title ? "Edit title" : "Add title", run: () => startTitleEditing(nodeId) },
+        node.title ? { icon: "eraser", label: "Remove title", run: () => updateNode(nodeId, { title: "" }) } : null,
+        annotation?.kind === "text"
+          ? { icon: "message-square-text", label: annotation.note ? "Edit comment" : "Add comment", run: () => startCommentEditing(nodeId) }
+          : null
+      ],
+      [
+        node.annotationId || node.text
+          ? { icon: node.folded ? "unfold-vertical" : "fold-vertical", label: node.folded ? "Unfold text" : "Fold text", run: () => updateNode(nodeId, { folded: !node.folded }) }
+          : null,
+        hasChildren
+          ? { icon: node.collapsed ? "chevrons-up-down" : "chevrons-down-up", label: node.collapsed ? "Show cards under it" : "Hide cards under it", run: () => toggleCollapsed(nodeId) }
+          : null
+      ],
+      // Style, for cards typed by hand.
+      node.annotationId ? [] : [
+        { icon: node.theme === "dark" ? "sun" : "moon", label: node.theme === "dark" ? "Light background" : "Dark background", run: () => updateNode(nodeId, { theme: node.theme === "dark" ? "light" : "dark" }) },
+        { icon: node.handwritten ? "type" : "pen-line", label: node.handwritten ? "Regular font" : "Handwritten font", run: () => updateNode(nodeId, { handwritten: !node.handwritten }) }
+      ],
+      [node.annotationId ? { icon: "external-link", label: "Go to PDF", run: () => jumpTo(nodeId) } : null]
+    ].map((group) => group.filter(Boolean)).filter((group) => group.length);
+    const elements = [];
+    groups.forEach((group, index) => {
+      if (index) elements.push(el("div", "mindmap-context-separator"));
+      for (const item of group) {
+        const button = el("button", "mindmap-context-item");
+        button.type = "button";
+        const icon = el("span", "mindmap-context-icon");
+        icon.setAttribute("aria-hidden", "true");
+        const url = `url("${new URL(`../assets/icons/${item.icon}.svg`, import.meta.url).href}")`;
+        icon.style.maskImage = url;
+        icon.style.webkitMaskImage = url;
+        const label = el("span");
+        label.textContent = item.label;
+        button.append(icon, label);
+        button.addEventListener("click", () => {
+          hideContextMenu();
+          item.run();
+        });
+        elements.push(button);
+      }
+    });
+    contextMenu.replaceChildren(...elements);
+    contextMenu.hidden = false;
+    const base = root.getBoundingClientRect();
+    const left = Math.min(clientX - base.left, base.width - contextMenu.offsetWidth - 6);
+    const top = Math.min(clientY - base.top, base.height - contextMenu.offsetHeight - 6);
+    contextMenu.style.left = `${Math.max(6, left)}px`;
+    contextMenu.style.top = `${Math.max(6, top)}px`;
+  }
+
+  function startTitleEditing(nodeId, caret = "end") {
+    state.editingId = null;
+    state.commentEditingId = "";
+    state.titleEditingId = nodeId;
+    state.editCaret = caret;
+    render();
+  }
+
+  canvas.addEventListener("contextmenu", (event) => {
+    const element = getNodeElement(event.target);
+    if (!element || element.dataset.nodeId === ROOT_ID) return;
+    event.preventDefault();
+    showContextMenu(element.dataset.nodeId, event.clientX, event.clientY);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!contextMenu.contains(event.target)) hideContextMenu();
+  }, true);
+
+  function attachPointerHandling(surface, { pannable }) {
+    surface.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || event.target.closest("button, textarea, input")) return;
+      surface.focus({ preventScroll: true });
+      hideContextMenu();
+      const linkHit = event.target.closest?.(".mindmap-link-hit");
+      if (linkHit) {
+        selectLink(linkHit.dataset.linkId);
+        return;
+      }
+      if (state.selectedLinkId) selectLink("");
+      const resizeHandle = event.target.closest?.("[data-resize]");
+      if (resizeHandle) {
+        startResize(event, resizeHandle.dataset.resize);
+        return;
+      }
+      const element = getNodeElement(event.target);
+      const start = { x: event.clientX, y: event.clientY, pan: { ...state.pan } };
+      const nodeId = element ? element.dataset.nodeId : null;
+      let dragging = false;
+      let dragIds = [];
+      let movingIds = new Set();
+      let movingElements = [];
+      let target = null;
+
+      const move = (moveEvent) => {
+        const dx = moveEvent.clientX - start.x;
+        const dy = moveEvent.clientY - start.y;
+        if (!dragging && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+        if (nodeId === null) {
+          if (!pannable) return;
+          dragging = true;
+          state.pan = { x: start.pan.x + dx, y: start.pan.y + dy };
+          applyTransform();
+          return;
+        }
+        if (nodeId === ROOT_ID) return;
+        if (!dragging) {
+          dragging = true;
+          if (!state.selected.has(nodeId)) selectOnly(nodeId);
+          dragIds = getActionIds();
+          // The cards themselves (with the cards under them) follow the pointer.
+          movingIds = new Set(collectDeletion(state.nodes, dragIds).nodeIds);
+          movingElements = [...cards.querySelectorAll(".mindmap-card")].filter((card) => movingIds.has(card.dataset.nodeId));
+          movingElements.forEach((card) => card.classList.add("moving"));
+          root.classList.add("dragging");
+        }
+        lastPointer = { x: moveEvent.clientX, y: moveEvent.clientY };
+        followPointer();
+        // Near the canvas edge the map scrolls, so there is always room to drop.
+        const bounds = canvas.getBoundingClientRect();
+        const edge = 32;
+        autoPan = {
+          x: moveEvent.clientX < bounds.left + edge ? 1 : moveEvent.clientX > bounds.right - edge ? -1 : 0,
+          y: moveEvent.clientY < bounds.top + edge ? 1 : moveEvent.clientY > bounds.bottom - edge ? -1 : 0
+        };
+        if ((autoPan.x || autoPan.y) && !autoPanFrame) autoPanFrame = requestAnimationFrame(stepAutoPan);
+      };
+      let lastPointer = null;
+      let autoPan = { x: 0, y: 0 };
+      let autoPanFrame = 0;
+      // How far the map has scrolled under the dragged cards since the drag began.
+      let panShift = { x: 0, y: 0 };
+      const followPointer = () => {
+        if (!lastPointer) return;
+        const dx = lastPointer.x - start.x - panShift.x;
+        const dy = lastPointer.y - start.y - panShift.y;
+        const shift = `translate(${dx / state.zoom}px, ${dy / state.zoom}px)`;
+        movingElements.forEach((card) => { card.style.transform = shift; });
+        redrawLinksForMove(movingIds, dx / state.zoom, dy / state.zoom);
+        target = getDropTarget(lastPointer.x, lastPointer.y, dragIds);
+        // Over blank canvas, a card from the tree may go to a side of the title.
+        if (target?.zone === "canvas") target = getSideDrop(lastPointer.x, lastPointer.y, dragIds) || target;
+        showDropMark(target);
+      };
+      const stepAutoPan = () => {
+        autoPanFrame = 0;
+        if (!dragging || (!autoPan.x && !autoPan.y)) return;
+        const step = 9;
+        state.pan = { x: state.pan.x + autoPan.x * step, y: state.pan.y + autoPan.y * step };
+        panShift = { x: panShift.x + autoPan.x * step, y: panShift.y + autoPan.y * step };
+        applyTransform();
+        followPointer();
+        autoPanFrame = requestAnimationFrame(stepAutoPan);
+      };
+      const up = (upEvent) => {
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", up, true);
+        window.removeEventListener("pointercancel", up, true);
+        if (autoPanFrame) cancelAnimationFrame(autoPanFrame);
+        autoPan = { x: 0, y: 0 };
+        root.classList.remove("dragging");
+        showDropMark(null);
+        if (dragging) {
+          const settle = () => {
+            movingElements.forEach((card) => {
+              card.style.transform = "";
+              card.classList.remove("moving");
+            });
+            redrawLinksForMove(movingIds, 0, 0);
+          };
+          if (nodeId === null) return;
+          if (!target || upEvent.type === "pointercancel") return settle();
+          if (target.zone === "canvas") {
+            // A floating card moves where it was dropped; a card in the tree
+            // stays in it (select its link and delete it to disconnect).
+            const allFloating = dragIds.every((id) => isFloating(state.nodes.find((node) => node.id === id)));
+            if (!allFloating) return settle();
+            const grab = toMapPoint(start.x, start.y);
+            const box = state.layout?.boxes.get(nodeId);
+            floatCards(dragIds, target.x - (box ? grab.x - box.x : 0), target.y - (box ? grab.y - box.y : 0));
+          } else {
+            // The moved card is kept in view (say, after crossing to the other side).
+            moveCards(dragIds, target.parentId, target.index, target.side).then(() => revealNode(nodeId));
+          }
+          return;
+        }
+        if (nodeId === null) {
+          selectOnly(ROOT_ID);
+        } else if (upEvent.shiftKey || upEvent.metaKey || upEvent.ctrlKey) {
+          toggleSelected(nodeId);
+        } else {
+          selectOnly(nodeId);
+        }
+      };
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerup", up, true);
+      window.addEventListener("pointercancel", up, true);
+    });
+
+    surface.addEventListener("dblclick", (event) => {
+      if (event.target.closest("button, textarea, [data-edit-key]")) return;
+      const element = getNodeElement(event.target);
+      if (!element) {
+        // A blank spot: a new card floats there.
+        const point = toMapPoint(event.clientX, event.clientY);
+        addFloatingCard(point.x, point.y - 14);
+        return;
+      }
+      const nodeId = element.dataset.nodeId;
+      const node = state.nodes.find((item) => item.id === nodeId);
+      const caret = { x: event.clientX, y: event.clientY };
+      // The title is edited where it is double-clicked. A card made from a
+      // highlight or underline goes to its place in the PDF; a typed card's
+      // text is edited in place.
+      if (event.target.closest(".mindmap-card-header") && nodeId !== ROOT_ID) startTitleEditing(nodeId, caret);
+      else if (node?.annotationId) jumpTo(nodeId);
+      else startEditing(nodeId, { caret });
+    });
+
+    // A highlight dragged out of the Reader lands where it is dropped.
+    surface.addEventListener("dragover", (event) => {
+      if (!event.dataTransfer?.types.includes(ANNOTATION_DRAG_TYPE) || !state.inLibrary) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      showDropMark(getDropTarget(event.clientX, event.clientY));
+    });
+    surface.addEventListener("dragleave", (event) => {
+      if (!surface.contains(event.relatedTarget)) showDropMark(null);
+    });
+    surface.addEventListener("drop", (event) => {
+      const raw = event.dataTransfer?.getData(ANNOTATION_DRAG_TYPE);
+      showDropMark(null);
+      if (!raw || !state.inLibrary) return;
+      event.preventDefault();
+      let data = null;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      const target = getDropTarget(event.clientX, event.clientY) || { parentId: state.primary, index: null };
+      placeAnnotation(data.annotationId, target);
+    });
+
+    surface.addEventListener("keydown", handleKeydown);
+  }
+
+  // Puts a highlight's card where it was dropped (in the tree, or floating on
+  // the canvas), making the card if it has none yet.
+  async function placeAnnotation(annotationId, target) {
+    await load({ keepHistory: false });
+    if (!state.annotations.has(annotationId)) return;
+    const existing = state.nodes.find((node) => node.annotationId === annotationId);
+    if (target.zone === "canvas") {
+      if (existing) {
+        await floatCards([existing.id], target.x, target.y);
+        selectOnly(existing.id);
+      } else {
+        await addFloatingCard(target.x, target.y, { annotationId });
+      }
+      return;
+    }
+    const { parentId, index, side = null } = target;
+    if (existing) {
+      if (existing.id === parentId || collectDeletion(state.nodes, [existing.id]).nodeIds.includes(parentId)) return;
+      await moveCards([existing.id], parentId, index, side);
+      selectOnly(existing.id);
+    } else {
+      await addCard("child", { annotationId, parentId, index, side });
+    }
+  }
+
+  canvas.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    if (event.ctrlKey || event.metaKey) {
+      const bounds = canvas.getBoundingClientRect();
+      const px = event.clientX - bounds.left;
+      const py = event.clientY - bounds.top;
+      const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, state.zoom * Math.exp(-event.deltaY * 0.01)));
+      // Zoom around the pointer.
+      state.pan = {
+        x: px - ((px - state.pan.x) / state.zoom) * zoom,
+        y: py - ((py - state.pan.y) / state.zoom) * zoom
+      };
+      state.zoom = zoom;
+    } else {
+      state.pan = { x: state.pan.x - event.deltaX, y: state.pan.y - event.deltaY };
+    }
+    applyTransform();
+  }, { passive: false });
+
+  // ------------------------------------------------------------ keyboard
+
+  // The first-level card a card hangs from, whose side it grows to.
+  function isOnLeftSide(nodeId) {
+    let node = state.nodes.find((item) => item.id === nodeId);
+    const seen = new Set();
+    while (node?.parentId && !seen.has(node.id)) {
+      seen.add(node.id);
+      node = state.nodes.find((item) => item.id === node.parentId);
+    }
+    return Boolean(node && !isFloating(node) && node.side === "left");
+  }
+
+  function moveSelection(direction) {
+    const firstLevel = getChildren(state.nodes, ROOT_ID);
+    if (state.primary === ROOT_ID) {
+      // From the title, left and right step into that side.
+      const wanted = direction === "left" ? "left" : "right";
+      const first = firstLevel.find((node) => (node.side === "left" ? "left" : "right") === wanted);
+      if ((direction === "left" || direction === "right" || direction === "down") && first) {
+        selectOnly(first.id);
+        revealNode(first.id);
+      }
+      return;
+    }
+    // On the left side, "away from the title" is left.
+    if (isOnLeftSide(state.primary) && (direction === "left" || direction === "right")) {
+      direction = direction === "left" ? "right" : "left";
+    }
+    const position = getNodePosition(state.nodes, state.primary);
+    if (!position) return;
+    let next = null;
+    // A floating card has no siblings or parent to step to.
+    if (position.parentId === FLOATING_KEY && direction !== "right") return;
+    // First-level cards step up and down among those on their own side.
+    const sideOf = (node) => (node.side === "left" ? "left" : "right");
+    const current = state.nodes.find((item) => item.id === state.primary);
+    const siblings = position.parentId === ROOT_ID
+      ? position.siblings.filter((node) => sideOf(node) === sideOf(current))
+      : position.siblings;
+    const index = siblings.findIndex((node) => node.id === state.primary);
+    if (direction === "up") next = siblings[index - 1]?.id;
+    else if (direction === "down") next = siblings[index + 1]?.id;
+    else if (direction === "left") next = position.parentId;
+    else if (direction === "right") {
+      const node = state.nodes.find((item) => item.id === state.primary);
+      if (node?.collapsed) return toggleCollapsed(node.id);
+      next = getChildren(state.nodes, state.primary)[0]?.id;
+    }
+    if (next === undefined || next === null) return;
+    selectOnly(next);
+    revealNode(next);
+  }
+
+  function handleKeydown(event) {
+    if (event.target.closest("textarea, input") || event.isComposing) return;
+    const modifier = event.metaKey || event.ctrlKey;
+    if (modifier && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+      return;
+    }
+    if (modifier || event.altKey) return;
+    const arrows = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+    if (arrows[event.key]) {
+      event.preventDefault();
+      moveSelection(arrows[event.key]);
+    } else if (event.key === "Tab") {
+      event.preventDefault();
+      addCard("child");
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      // Several selected cards go to the AI chat as quotes.
+      if (state.selected.size > 1) askAboutSelectedCards();
+      else if (state.primary === ROOT_ID) addCard("child");
+      else addCard("sibling");
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (state.selectedLinkId) disconnectLink(state.selectedLinkId);
+      else deleteSelected();
+    } else if (event.key === "Escape") {
+      hideContextMenu();
+      selectLink("");
+    } else if (event.key === " ") {
+      event.preventDefault();
+      if (state.primary !== ROOT_ID) toggleCollapsed(state.primary);
+    } else if (event.key === "F2") {
+      event.preventDefault();
+      startEditing(state.primary);
+    }
+  }
+
+  attachPointerHandling(canvas, { pannable: true });
+  // Cmd/Ctrl+Z works anywhere in the panel, not only on the focused canvas.
+  root.addEventListener("keydown", (event) => {
+    if (event.target === canvas || event.target.closest("textarea, input")) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") handleKeydown(event);
+  });
+
+  chrome.storage.local.get(TO_READ_PUSHED_KEY).then((stored) => {
+    state.pushed = new Set(Object.keys(stored?.[TO_READ_PUSHED_KEY] || {}));
+    if (state.view === "kanban") render();
+  }).catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[TO_READ_PUSHED_KEY]) return;
+    state.pushed = new Set(Object.keys(changes[TO_READ_PUSHED_KEY].newValue || {}));
+    if (state.view === "kanban") render();
+  });
+
+  chrome.storage.local.get([VIEW_KEY, KANBAN_ORDER_KEY, KANBAN_DISPLAY_KEY]).then((stored) => {
+    const display = stored?.[KANBAN_DISPLAY_KEY];
+    // Both show unless turned off.
+    state.kanbanDisplay = { titles: display?.titles !== false, comments: display?.comments !== false };
+    const order = Array.isArray(stored?.[KANBAN_ORDER_KEY]) ? stored[KANBAN_ORDER_KEY] : [];
+    // Columns missing from a saved order keep their default place at the end.
+    state.kanbanOrder = [...order.filter((id) => KANBAN_COLUMNS.some((column) => column.id === id)),
+      ...KANBAN_COLUMNS.map((column) => column.id).filter((id) => !order.includes(id))];
+    if (stored?.[VIEW_KEY] === "kanban") state.view = "kanban";
+    render();
+  }).catch(() => {});
+
+  // ------------------------------------------------------------ outside world
+
+  async function handleMessage(message) {
+    if (!state.documentKey) return;
+    if (message?.type === "GOOGLE_SYNC_APPLIED") {
+      await load({ keepHistory: false });
+      return;
+    }
+    if (message?.documentKey !== state.documentKey) return;
+    if (message.type === MessageType.READER_NOTES_CHANGED && message.source !== "panel") {
+      await load({ external: true });
+    } else if (message.type === MessageType.READER_ANNOTATION_FOCUSED) {
+      await load({ external: true });
+      if (message.addCard && !state.nodes.some((node) => node.annotationId === message.annotationId)) {
+        onRequestShow?.();
+        await addCard("child", { annotationId: message.annotationId });
+        return;
+      }
+      const node = state.nodes.find((item) => item.annotationId === message.annotationId);
+      if (!node) return;
+      // A new highlight keeps its parent selected, so a run of highlights lands
+      // under the same card; a click on an existing highlight selects its card.
+      if (!message.created) {
+        onRequestShow?.();
+        selectOnly(node.id);
+      }
+      revealNode(node.id);
+    }
+  }
+
+  return {
+    handleMessage,
+    // `document`: { documentKey, title, inLibrary } or null.
+    async setDocument(document) {
+      const nextKey = document?.documentKey || "";
+      const changed = nextKey !== state.documentKey;
+      state.documentKey = nextKey;
+      state.title = document?.title || "";
+      state.inLibrary = Boolean(document?.inLibrary);
+      if (changed) {
+        state.nodes = [];
+        state.annotations = new Map();
+        state.images = new Map();
+        state.selected = new Set();
+        state.primary = ROOT_ID;
+        state.editingId = null;
+        state.undo = [];
+        state.redo = [];
+        state.centered = false;
+        state.loaded = false;
+        state.zoom = 1;
+        persistSelection();
+      }
+      if (nextKey) await load({ keepHistory: false });
+      else render();
+    },
+    setVisible(visible) {
+      state.visible = visible;
+      if (visible) render();
+    },
+    isVisible: () => state.visible
+  };
+}

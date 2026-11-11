@@ -2,24 +2,29 @@ import { SYNC_SCHEMA, SYNC_VERSION, validateReplica } from "./sync-model.js";
 
 const DRIVE_URL = "https://www.googleapis.com/drive/v3/files";
 export const GOOGLE_SCOPES = ["https://www.googleapis.com/auth/drive.appdata", "openid", "email"];
+// Also lets Paper Toaster keep files it creates in a visible Drive folder (the
+// to-read list); it cannot see anything else in the user's Drive.
+export const GOOGLE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+export const GOOGLE_ALL_SCOPES = [...GOOGLE_SCOPES, GOOGLE_FILE_SCOPE];
 
 export function isGoogleSyncConfigured() {
   return Boolean(chrome.runtime.getManifest().oauth2?.client_id);
 }
 
-export async function getGoogleToken(interactive = false) {
+export async function getGoogleToken(interactive = false, scopes = GOOGLE_SCOPES) {
   if (!isGoogleSyncConfigured()) {
     throw new Error("Google sync needs an OAuth Client ID. Follow the Google sync setup in README.md.");
   }
-  const result = await chrome.identity.getAuthToken({ interactive, scopes: GOOGLE_SCOPES });
+  const result = await chrome.identity.getAuthToken({ interactive, scopes });
   const token = typeof result === "string" ? result : result.token;
   if (!token) throw new Error("Google sign-in did not return an access token.");
   return token;
 }
 
 export class GoogleDriveClient {
-  constructor(token) {
+  constructor(token, scopes = GOOGLE_SCOPES) {
     this.token = token;
+    this.scopes = scopes;
   }
 
   async request(url, options = {}, retry = true) {
@@ -31,7 +36,7 @@ export class GoogleDriveClient {
     });
     if (response.status === 401 && retry) {
       await chrome.identity.removeCachedAuthToken({ token: this.token });
-      this.token = await getGoogleToken(false);
+      this.token = await getGoogleToken(false, this.scopes);
       return this.request(url, options, false);
     }
     if (!response.ok) {
@@ -82,19 +87,23 @@ export class GoogleDriveClient {
       const data = await (await this.request(`${DRIVE_URL}?${query}`)).json();
       for (const file of data.files || []) {
         const sha256 = file.appProperties?.sha256;
-        if (/^[0-9a-f]{64}$/.test(sha256 || "")) files.set(sha256, { id: file.id, name: file.appProperties?.fileName || "" });
+        if (/^[0-9a-f]{64}$/.test(sha256 || "")) {
+          files.set(sha256, { id: file.id, name: file.appProperties?.fileName || "", origin: file.appProperties?.origin || "" });
+        }
       }
       pageToken = data.nextPageToken || "";
     } while (pageToken);
     return files;
   }
 
-  async uploadPdf(sha256, blob, fileName = "") {
+  // `origin: "map"` marks a copy kept for a mind map, which is deleted again
+  // once no mind map needs it; imported PDFs stay.
+  async uploadPdf(sha256, blob, fileName = "", origin = "") {
     const metadata = {
       name: `papertoaster-pdf-${sha256}.pdf`,
       mimeType: "application/pdf",
       parents: ["appDataFolder"],
-      appProperties: { paperToasterPdf: "1", sha256, fileName: String(fileName).slice(0, 100) }
+      appProperties: { paperToasterPdf: "1", sha256, fileName: String(fileName).slice(0, 100), ...(origin ? { origin } : {}) }
     };
     const session = await this.request("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id", {
       method: "POST",
@@ -113,6 +122,10 @@ export class GoogleDriveClient {
       body: blob,
       timeoutMs: 10 * 60 * 1000
     });
+  }
+
+  async deleteFile(fileId) {
+    await this.request(`${DRIVE_URL}/${encodeURIComponent(fileId)}`, { method: "DELETE" });
   }
 
   async downloadPdf(fileId) {

@@ -42,6 +42,7 @@ import {
 } from "./view-filters.js";
 import { getPaperLabelOptions } from "../components/paper-label-control.js";
 import { PAPER_FIGURE_STATUS } from "../storage/paper-figure-store.js";
+import { listMindMapDocumentKeys } from "../storage/reader-notes-store.js";
 import { abbreviateVenue } from "./venue-abbreviation.js";
 import {
   isDisplayablePaper,
@@ -243,6 +244,13 @@ initializeFigurePreview();
 elements.search.addEventListener("input", () => {
   state.query = elements.search.value;
   refreshRecords();
+});
+
+// Settings open the extension's Options page.
+document.querySelector("#openSettings")?.addEventListener("click", () => {
+  chrome.runtime.openOptionsPage().catch((error) => {
+    console.debug("[Paper Toaster] Could not open settings", error);
+  });
 });
 
 elements.viewSwitch.addEventListener("click", async () => {
@@ -541,6 +549,11 @@ chrome.runtime.onMessage.addListener((message) => {
         return refreshRecords();
       })
       .catch((error) => console.warn("Could not refresh synced library", error));
+    return;
+  }
+  if (message?.type === MessageType.READER_NOTES_CHANGED) {
+    // A first card or a last card removed flips the paper's isMap.
+    refreshRecords().catch(() => {});
     return;
   }
   if (message?.type === MessageType.LIBRARY_PAPER_CONTEXT_CHANGED) {
@@ -917,7 +930,7 @@ async function refreshAll() {
 }
 
 async function refreshRecords() {
-  const [allPapers, allComparisons, tabs, previews] = await Promise.all([
+  const [allPapers, allComparisons, tabs, previews, mindMapKeys] = await Promise.all([
     listLibraryPapers({
       view: state.libraryView,
       sortBy: (getSortOption(state.sort) || SORT_CONFIG.latestThread).sortBy,
@@ -928,8 +941,11 @@ async function refreshRecords() {
     listDashboardPaperPreviews({ includeCovers: isCurrentViewPropertyVisible("figure") }).catch((error) => {
       console.debug("[Paper Toaster] Could not load paper previews", error);
       return state.previews;
-    })
+    }),
+    listMindMapDocumentKeys().catch(() => new Set())
   ]);
+  // isMap: the paper has a mind map (at least one card).
+  allPapers.forEach((paper) => { paper.isMap = mindMapKeys.has(paper.documentKey); });
   state.previews = previews;
   state.openPaperUrls = getOpenTabUrls(tabs);
   const displayablePapers = allPapers.filter(isDisplayablePaper);
@@ -1008,6 +1024,7 @@ function getPaperFilterValue(paper, propertyId) {
     case "messages": return (Number(paper.messageCount) || 0) + (state.comparisonMessageCountByDocumentKey.get(paper.documentKey) || 0);
     case "added": return Number(paper.parsedAt) || null;
     case "openTab": return state.openPaperUrls.has(normalizeDocumentUrl(paper.canonicalUrl));
+    case "isMap": return Boolean(paper.isMap);
     default: return null;
   }
 }
@@ -1020,6 +1037,7 @@ function getComparisonFilterValue(comparison, propertyId) {
     case "added": return Number(comparison.createdAt) || null;
     case "messages": return Number(comparison.messageCount) || 0;
     case "openTab": return false;
+    case "isMap": return false;
     case "figure": return false;
     default: {
       const type = getPaperPropertyFilterType(propertyId);

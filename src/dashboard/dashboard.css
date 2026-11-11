@@ -262,6 +262,46 @@ button:disabled {
   font-size: 11px;
 }
 
+/* The to-read folder, below the sync status. */
+.google-sync-to-read {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(0, 0, 0, 0.07);
+  font-size: 12px;
+}
+
+.google-sync-to-read[hidden],
+.google-sync-to-read [hidden] {
+  display: none;
+}
+
+.google-sync-to-read-label {
+  color: #202020;
+  font-weight: 500;
+}
+
+.google-sync-to-read-count {
+  flex: 1 1 auto;
+  color: #8a8a8a;
+  font-size: 11px;
+}
+
+.google-sync-to-read-count.error {
+  color: #b42318;
+}
+
+.google-sync-to-read .glass-button {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  color: inherit;
+  font-size: 12px;
+  text-decoration: none;
+}
+
 .google-sync-status.error {
   color: #b42318;
 }
@@ -897,10 +937,11 @@ body.pdf-drop-active::after {
   min-width: 14px;
   height: 14px;
   min-height: 0;
-  border: 1.25px solid rgba(116, 116, 116, 0.5);
-  border-radius: 3.5px;
+  /* Notion-style box: a thin gray border, blue with a white check when on. */
+  border: 1.5px solid rgba(55, 53, 47, 0.35);
+  border-radius: 3px;
   padding: 0;
-  background: rgba(255, 255, 255, 0.9);
+  background: #fff;
   cursor: pointer;
   opacity: 0;
   transition: opacity 100ms ease, background 100ms ease, border-color 100ms ease;
@@ -911,19 +952,20 @@ body.pdf-drop-active::after {
   inset: 0;
   background: #ffffff;
   content: "";
-  mask: url("../assets/icons/check.svg") center / 10px 10px no-repeat;
+  /* A bold check, like Notion's. */
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 10px 10px no-repeat;
   opacity: 0;
-  -webkit-mask: url("../assets/icons/check.svg") center / 10px 10px no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 10px 10px no-repeat;
 }
 
 .paper-select-checkbox:hover {
-  border-color: rgba(82, 82, 82, 0.72);
+  border-color: rgba(55, 53, 47, 0.55);
 }
 
 .paper-select-checkbox[aria-checked="true"],
 .paper-select-checkbox[aria-checked="mixed"] {
-  border-color: #525252;
-  background: #525252;
+  border-color: #2f2f2f;
+  background: #2f2f2f;
   opacity: 1;
 }
 
@@ -2836,4 +2878,36 @@ body.paper-list-resizing {
 
 .view-filter-value-wrap.compact .view-filter-options {
   max-height: 96px;
+}
+
+
+/* Settings: a round icon button beside the sync cloud, top right. */
+.dashboard-settings-button {
+  display: flex;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  color: #777777;
+  background: transparent;
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease;
+}
+
+.dashboard-settings-button:hover {
+  color: #4b4b4b;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.dashboard-settings-icon {
+  width: 17px;
+  height: 17px;
+  background: currentColor;
+  mask: url("../assets/icons/settings.svg") center / contain no-repeat;
+  -webkit-mask: url("../assets/icons/settings.svg") center / contain no-repeat;
 }

@@ -15,6 +15,8 @@ export async function saveParsingSettings(settings) {
 
 export function normalizeParsingSettings(settings) {
   return {
-    autoParse: settings?.autoParse !== false
+    autoParse: settings?.autoParse !== false,
+    // Open PDFs in Paper Toaster's own Reader instead of the browser's viewer.
+    readerTakeover: settings?.readerTakeover !== false
   };
 }

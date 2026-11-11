@@ -30,7 +30,9 @@ export const PAPER_PROPERTIES = [
   { id: "savedAsk", label: "Saved ask", icon: "message-circle-question", width: 260, minWidth: 60, options: ["iconOnly", "wrap"], sortType: "text" },
   { id: "messages", label: "Messages", icon: "messages-square", width: 108, minWidth: 40, sortType: "number", options: ["iconOnly"] },
   { id: "added", label: "Added", icon: "calendar-plus", width: 116, minWidth: 40, sortType: "number", options: ["iconOnly"] },
-  { id: "openTab", label: "isOpen", icon: "app-window", width: 74, minWidth: 40, options: ["iconOnly"] }
+  { id: "openTab", label: "isOpen", icon: "app-window", width: 74, minWidth: 40, options: ["iconOnly"] },
+  // Read-only: whether the paper has a mind map (at least one card).
+  { id: "isMap", label: "isMap", icon: "mind-map", width: 74, minWidth: 40, sortType: "number", options: ["iconOnly"] }
 ];
 
 export const PAPER_FIGURE_ROW_HEIGHTS = [
@@ -109,7 +111,8 @@ const PAPER_PROPERTY_FILTER_TYPES = {
   savedAsk: FILTER_TYPE.TEXT,
   messages: FILTER_TYPE.NUMBER,
   added: FILTER_TYPE.DATE,
-  openTab: FILTER_TYPE.CHECKBOX
+  openTab: FILTER_TYPE.CHECKBOX,
+  isMap: FILTER_TYPE.CHECKBOX
 };
 
 const LABEL_COLUMN_FILTER_TYPES = {
@@ -137,7 +140,7 @@ function getPaperPropertyIndex(propertyId) {
 
 const DEFAULT_VISIBLE_PROPERTIES = {
   [PAPER_VIEW.CARDS]: new Set(["star", "title", "authors", "year", "label", "messages", "openTab"]),
-  [PAPER_VIEW.LIST]: new Set(["star", "title", "authors", "year", "venue", "shortNote", "label", "savedAsk", "messages", "openTab"]),
+  [PAPER_VIEW.LIST]: new Set(["star", "title", "authors", "year", "venue", "shortNote", "label", "savedAsk", "messages", "openTab", "isMap"]),
   [PAPER_VIEW.GALLERY]: new Set(["star", "figure", "title", "authors", "year", "shortNote", "label", "messages", "openTab"])
 };
 

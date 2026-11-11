@@ -1,0 +1,659 @@
+:root {
+  --reader-toolbar-height: 40px;
+  --reader-surface: rgba(250, 250, 250, 0.94);
+  --reader-border: rgba(82, 82, 82, 0.14);
+  --hl-yellow: #ffd60a;
+  --hl-green: #6fd66b;
+  --hl-cyan: #35d0e6;
+  --hl-gray: #9a9a9a;
+  --hl-red: #e5484d;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #e9e9e9;
+  color: #3f3f3f;
+  font-size: 12px;
+}
+
+.reader-toolbar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 30;
+  display: flex;
+  height: var(--reader-toolbar-height);
+  box-sizing: border-box;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--reader-border);
+  padding: 0 10px;
+  background: var(--reader-surface);
+  backdrop-filter: blur(14px);
+}
+
+.reader-title {
+  overflow: hidden;
+  min-width: 40px;
+  flex: 1 1 auto;
+  color: #595959;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.reader-button {
+  display: inline-flex;
+  min-width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 7px;
+  padding: 0 6px;
+  color: #595959;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.reader-button:hover,
+.reader-button[aria-pressed="true"],
+.reader-button[aria-expanded="true"] {
+  color: #262626;
+  background: rgba(213, 213, 213, 0.7);
+}
+
+.reader-text-button {
+  flex: none;
+  font-size: 11.5px;
+}
+
+.reader-page-input {
+  width: 44px;
+  height: 24px;
+  box-sizing: border-box;
+  border: 1px solid var(--reader-border);
+  border-radius: 6px;
+  padding: 0 4px;
+  background: #fff;
+  font: inherit;
+  text-align: right;
+}
+
+.reader-page-input::-webkit-inner-spin-button {
+  display: none;
+}
+
+.reader-page-count {
+  color: #8a8a8a;
+}
+
+.reader-select {
+  height: 24px;
+  border: 1px solid var(--reader-border);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+}
+
+/* Default highlight color and style, and the same controls in the popovers. */
+.reader-color {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0;
+  background: var(--color);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+}
+
+.reader-color[aria-checked="true"] {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px rgba(38, 38, 38, 0.7);
+}
+
+.reader-color[data-color="yellow"] { --color: var(--hl-yellow); }
+.reader-color[data-color="green"] { --color: var(--hl-green); }
+.reader-color[data-color="cyan"] { --color: var(--hl-cyan); }
+.reader-color[data-color="gray"] { --color: var(--hl-gray); }
+
+/* The red underline tool, beside the highlight colors. */
+.reader-underline {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  color: #3f3f3f;
+  background: transparent;
+  font: 600 12px/1 inherit;
+  cursor: pointer;
+}
+
+.reader-underline {
+  color: var(--hl-red);
+}
+
+.reader-underline .reader-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.reader-underline:hover,
+.reader-underline[aria-pressed="true"] {
+  background: rgba(213, 213, 213, 0.8);
+}
+
+/* Lucide icons: each names its file in --icon. */
+.reader-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+}
+
+.reader-icon-download {
+  mask-image: url("../assets/icons/download.svg");
+  -webkit-mask-image: url("../assets/icons/download.svg");
+}
+
+.reader-icon-print {
+  mask-image: url("../assets/icons/printer.svg");
+  -webkit-mask-image: url("../assets/icons/printer.svg");
+}
+
+/* Printing uses the browser's own PDF printing in a frame nobody sees. */
+.reader-print-frame {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.reader-find {
+  position: absolute;
+  top: calc(var(--reader-toolbar-height) + 6px);
+  right: 12px;
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--reader-border);
+  border-radius: 9px;
+  padding: 4px 6px;
+  background: var(--reader-surface);
+  box-shadow: 0 6px 18px rgba(24, 24, 24, 0.1);
+}
+
+.reader-find[hidden],
+.reader-outline[hidden],
+.reader-status[hidden],
+.reader-popover[hidden] {
+  display: none;
+}
+
+.reader-find input {
+  width: 200px;
+  height: 24px;
+  box-sizing: border-box;
+  border: 1px solid var(--reader-border);
+  border-radius: 6px;
+  padding: 0 6px;
+  font: inherit;
+}
+
+.reader-find-count {
+  min-width: 52px;
+  color: #8a8a8a;
+  font-size: 11px;
+  text-align: center;
+}
+
+.reader-outline {
+  position: absolute;
+  inset: var(--reader-toolbar-height) auto 0 0;
+  z-index: 20;
+  width: 260px;
+  box-sizing: border-box;
+  overflow: auto;
+  border-right: 1px solid var(--reader-border);
+  padding: 8px 6px;
+  background: var(--reader-surface);
+}
+
+.reader-outline-item {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 6px 4px calc(6px + var(--depth, 0) * 12px);
+  color: #595959;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.reader-outline-item:hover {
+  color: #262626;
+  background: rgba(213, 213, 213, 0.6);
+}
+
+.reader-outline-empty {
+  margin: 8px;
+  color: #a3a3a3;
+}
+
+/* PDF.js needs an absolutely positioned scroll container. */
+.reader-viewer-container {
+  position: absolute;
+  inset: var(--reader-toolbar-height) 0 0 0;
+  overflow: auto;
+  outline: none;
+}
+
+body.outline-open .reader-viewer-container {
+  left: 260px;
+}
+
+.reader-status {
+  position: absolute;
+  inset: var(--reader-toolbar-height) 0 0 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 24px;
+  color: #6f6f6f;
+  background: #e9e9e9;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  white-space: pre-line;
+}
+
+.reader-status p {
+  max-width: 560px;
+  margin: 0;
+}
+
+/* ---- Highlights and area selections ---- */
+.pt-annotation-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.pt-annotation-layer.blend {
+  mix-blend-mode: multiply;
+}
+
+/* Highlights take the pointer so they can be clicked and dragged out. */
+.pt-rect {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: auto;
+  cursor: pointer;
+  --color: var(--hl-yellow);
+}
+
+.pt-rect[data-color="green"] { --color: var(--hl-green); }
+.pt-rect[data-color="cyan"] { --color: var(--hl-cyan); }
+.pt-rect[data-color="gray"] { --color: var(--hl-gray); }
+
+.pt-rect[data-style="fill"] {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color) 45%, transparent);
+}
+
+/* An underline is always red, whatever color the highlights use. */
+.pt-rect[data-style="underline"] {
+  border-bottom: 2px solid var(--hl-red);
+}
+
+.pt-rect[data-kind="area"] {
+  border: 2px solid var(--color);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color) 14%, transparent);
+}
+
+/* Square brackets on both sides of the focused highlight. */
+/* Handles and brackets take a deeper shade of their annotation's color. */
+.pt-bracket,
+.pt-handle {
+  --mark: #6f6f6f;
+}
+
+.pt-bracket[data-color="yellow"], .pt-handle[data-color="yellow"] { --mark: #c99700; }
+.pt-bracket[data-color="green"], .pt-handle[data-color="green"] { --mark: #2e9e3b; }
+.pt-bracket[data-color="cyan"], .pt-handle[data-color="cyan"] { --mark: #1597ad; }
+.pt-bracket[data-color="gray"], .pt-handle[data-color="gray"] { --mark: #6f6f6f; }
+.pt-bracket[data-color="red"], .pt-handle[data-color="red"] { --mark: #e5484d; }
+
+.pt-bracket {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--mark);
+  pointer-events: none;
+}
+
+.pt-bracket.left {
+  border-right: 0;
+}
+
+.pt-bracket.right {
+  border-left: 0;
+}
+
+
+
+
+/* The rubber band while selecting an area. */
+.pt-area-draft {
+  position: absolute;
+  z-index: 5;
+  border: 1.5px dashed #2f6fb0;
+  background: rgba(47, 111, 176, 0.1);
+  pointer-events: none;
+}
+
+body.area-mode .pdfViewer .page {
+  cursor: crosshair;
+}
+
+body.area-mode .pt-rect,
+body.area-mode .textLayer {
+  pointer-events: none;
+  user-select: none;
+}
+
+.reader-popover {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--reader-border);
+  border-radius: 10px;
+  padding: 5px 7px;
+  background: var(--reader-surface);
+  box-shadow: 0 6px 18px rgba(24, 24, 24, 0.14);
+  backdrop-filter: blur(14px);
+}
+
+.reader-popover .reader-separator {
+  width: 1px;
+  height: 16px;
+  background: var(--reader-border);
+}
+
+.reader-popover .reader-text-button {
+  height: 22px;
+  padding: 0 6px;
+}
+
+.reader-popover .danger {
+  color: #a3463c;
+}
+
+/* Auto add / Annotate only: a small capsule switch. */
+.reader-mode-switch {
+  display: inline-flex;
+  flex: none;
+  gap: 1px;
+  border: 1px solid var(--reader-border);
+  border-radius: 999px;
+  padding: 2px;
+  background: rgba(232, 232, 232, 0.6);
+}
+
+.reader-mode-switch button {
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0 8px;
+  color: #8a8a8a;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.reader-mode-switch button:hover {
+  color: #3f3f3f;
+}
+
+.reader-mode-switch button[aria-checked="true"] {
+  color: #262626;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.reader-toast {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  z-index: 60;
+  max-width: 70vw;
+  border-radius: 9px;
+  padding: 7px 12px;
+  color: #fff;
+  background: rgba(38, 38, 38, 0.9);
+  font-size: 12px;
+  transform: translateX(-50%);
+}
+
+/* ---- Comments: sticky notes in the page margin ---- */
+.pt-comment-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.pt-comment {
+  --sticky: #fff3a8;
+  position: absolute;
+  box-sizing: border-box;
+  /* About as wide as a paper's margin (72pt), at any zoom. */
+  width: clamp(64px, calc(var(--total-scale-factor, 1) * 66px), 150px);
+  border-radius: 2px;
+  padding: 5px 7px 6px;
+  color: #3f3a1e;
+  background: var(--sticky);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.08), 0 4px 10px rgba(0, 0, 0, 0.12);
+  font-size: clamp(8.5px, calc(var(--total-scale-factor, 1) * 7.5px), 12px);
+  line-height: 1.35;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* Beside the margin, hanging a little past the page's edge. */
+.pt-comment.right {
+  right: -14px;
+  transform: rotate(1deg);
+}
+
+.pt-comment.left {
+  left: -14px;
+  transform: rotate(-1deg);
+}
+
+.pt-comment[data-color="green"] { --sticky: #dff5d6; }
+.pt-comment[data-color="cyan"] { --sticky: #d6f3f8; }
+.pt-comment[data-color="gray"] { --sticky: #ececec; }
+.pt-comment[data-color="red"] { --sticky: #fde0df; }
+
+.pt-comment-text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+
+/* Hovered or focused, a sticky shows the whole comment and comes forward. */
+.pt-comment:hover,
+.pt-comment.focused,
+.pt-comment.editing {
+  z-index: 2;
+  transform: none;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1), 0 8px 18px rgba(0, 0, 0, 0.16);
+}
+
+.pt-comment:hover .pt-comment-text,
+.pt-comment.focused .pt-comment-text {
+  -webkit-line-clamp: unset;
+}
+
+.pt-comment-edit {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  line-height: inherit;
+  outline: none;
+  resize: vertical;
+}
+
+/* Icon buttons in the selection and highlight popovers. */
+.reader-popover .reader-icon-button {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+}
+
+.reader-popover .reader-icon-button .reader-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.reader-popover .reader-icon-button.danger {
+  color: #a3463c;
+}
+
+/* Top-level sections of the contents are bold. */
+.reader-outline-item.top-level {
+  color: #262626;
+  font-weight: 600;
+}
+
+/* Handles on the focused annotation: drag to adjust its range. */
+.pt-handle-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.pt-handle {
+  position: absolute;
+  width: 0;
+  pointer-events: auto;
+  cursor: grab;
+}
+
+/* Text: a thin bar along the line with a knob, above at the start and below at the end. */
+.pt-handle.text::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  /* Centered on the grip's middle (6px of padding on each side). */
+  left: 5px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--mark);
+  content: "";
+}
+
+.pt-handle.text::after {
+  position: absolute;
+  left: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--mark);
+  box-shadow: 0 0 0 2px #fff;
+  content: "";
+}
+
+.pt-handle.text.start::after {
+  top: -9px;
+}
+
+.pt-handle.text.end::after {
+  bottom: -9px;
+}
+
+/* A wider invisible grip makes the thin bar easy to catch. */
+.pt-handle.text {
+  padding: 0 6px;
+  margin-left: -6px;
+  box-sizing: content-box;
+}
+
+/* Area: square corner grips. */
+.pt-handle.area::after {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px var(--mark);
+  content: "";
+}
+
+.pt-handle.area.start {
+  cursor: nwse-resize;
+}
+
+.pt-handle.area.end {
+  cursor: nwse-resize;
+}
+
+/* While adjusting, the text underneath is what the pointer finds. */
+body.adjusting-annotation .pt-rect,
+body.adjusting-annotation .pt-comment,
+body.adjusting-annotation .pt-handle {
+  pointer-events: none;
+}
+
+body.adjusting-annotation,
+body.adjusting-annotation * {
+  cursor: grabbing !important;
+  user-select: none;
+}

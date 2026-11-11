@@ -37,6 +37,7 @@ const elements = {
   aiLocalEndpoint: document.querySelector("#aiLocalEndpoint"),
   aiLocalAuthToken: document.querySelector("#aiLocalAuthToken"),
   autoParse: document.querySelector("#autoParse"),
+  readerTakeover: document.querySelector("#readerTakeover"),
   parsingStatus: document.querySelector("#parsingStatus"),
   savedQaPerPaperLimit: document.querySelector("#savedQaPerPaperLimit"),
   savedQaStatus: document.querySelector("#savedQaStatus"),
@@ -106,6 +107,7 @@ elements.aiDebugMode.addEventListener("change", () => {
   queueAiSettingsSave({ debugMode: elements.aiDebugMode.checked }, "mode");
 });
 elements.autoParse.addEventListener("change", saveAutoParseSetting);
+elements.readerTakeover.addEventListener("change", saveAutoParseSetting);
 elements.savedQaPerPaperLimit.addEventListener("change", saveSavedQaLimit);
 elements.aiSystemPrompt.addEventListener("input", scheduleSystemPromptSave);
 elements.aiSystemPrompt.addEventListener("change", saveSystemPromptImmediately);
@@ -228,9 +230,12 @@ async function saveAutoParseSetting() {
   setParsingStatus("Saving...");
   try {
     const settings = await saveParsingSettings({
-      autoParse: elements.autoParse.checked
+      autoParse: elements.autoParse.checked,
+      readerTakeover: elements.readerTakeover.checked
     });
     elements.autoParse.checked = settings.autoParse;
+    elements.readerTakeover.checked = settings.readerTakeover;
+    elements.readerTakeover.checked = settings.readerTakeover;
     setParsingStatus("✓ Auto saved");
   } catch (error) {
     setParsingStatus(error.message || String(error), true);

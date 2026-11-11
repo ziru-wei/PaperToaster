@@ -8,265 +8,216 @@
     <link rel="stylesheet" href="../components/import-destination-dialog.css">
   </head>
   <body>
-    <main>
-      <header>
-        <div>
-          <h1>Paper Toaster Settings</h1>
-          <p>Settings for Google sync, model access, and selected-text prompts.</p>
+    <div class="layout">
+      <nav class="sidebar" aria-label="Settings sections">
+        <h1>Settings</h1>
+        <div class="tabs" role="tablist">
+          <button class="tab" type="button" role="tab" data-tab="general"><span class="tab-icon" style="--icon: url(../assets/icons/sliders-horizontal.svg)" aria-hidden="true"></span>General</button>
+          <button class="tab" type="button" role="tab" data-tab="ai"><span class="tab-icon" style="--icon: url(../assets/icons/bot.svg)" aria-hidden="true"></span>AI</button>
+          <button class="tab" type="button" role="tab" data-tab="prompts"><span class="tab-icon" style="--icon: url(../assets/icons/prompt.svg)" aria-hidden="true"></span>Prompts</button>
+          <button class="tab" type="button" role="tab" data-tab="sync"><span class="tab-icon" style="--icon: url(../assets/icons/cloud.svg)" aria-hidden="true"></span>Sync &amp; data</button>
         </div>
-      </header>
+      </nav>
 
-      <section>
-        <div class="section-header">
-          <div>
-            <h2>Google Sync</h2>
-            <p>Sync your library, notes, conversations, and preferences with Google Drive.</p>
-            <p id="googleSyncAccount">Not connected</p>
-          </div>
-          <div class="actions">
-            <button id="googleSyncConnect" type="button" disabled>Connect Google account</button>
-            <button id="googleSyncNow" type="button" hidden>Sync now</button>
-            <button id="googleSyncDisconnect" type="button" hidden>Disconnect</button>
-          </div>
-        </div>
-        <p>Changes sync automatically. Local Agent addresses and tokens stay on this device. Disconnecting keeps local and cloud data.</p>
-        <div id="googleSyncStatus" class="status" role="status">Loading sync status…</div>
-      </section>
-
-      <section>
-        <div class="section-header">
-          <div>
-            <div class="section-title-row">
-              <h2>AI Provider</h2>
-              <span id="aiProviderStatus" class="save-indicator" aria-live="polite"><span aria-hidden="true">✓</span> Auto saved</span>
+      <main>
+        <!-- General -->
+        <section class="page" data-page="general" role="tabpanel">
+          <div class="group">
+            <div class="group-head">
+              <h2>Reading</h2>
+              <span id="parsingStatus" class="save-indicator" aria-live="polite"></span>
             </div>
-            <p>The local bridge uses Codex CLI for paper questions.</p>
+            <label class="row">
+              <span class="row-label">Open PDFs in the Reader</span>
+              <input id="readerTakeover" class="switch" type="checkbox">
+            </label>
+            <label class="row">
+              <span class="row-label">Parse new PDFs automatically</span>
+              <input id="autoParse" class="switch" type="checkbox">
+            </label>
           </div>
-          <button id="testAiProvider" type="button">Test</button>
-        </div>
-        <div class="settings-grid">
-          <label class="local-endpoint-field">
-            <span>Local Endpoint</span>
-            <input id="aiLocalEndpoint" type="url" placeholder="http://127.0.0.1:32177/ask">
-          </label>
-          <label class="local-token-field">
-            <span>Local Token</span>
-            <input id="aiLocalAuthToken" type="password" autocomplete="off" placeholder="paper-chat-local">
-          </label>
-          <label class="local-command-field">
-            <span>Terminal command</span>
-            <span class="command-row">
-              <input id="localAgentCommand" type="text" readonly>
-              <button id="copyLocalAgentCommand" type="button">Copy</button>
-            </span>
-          </label>
-        </div>
-      </section>
 
-      <section>
-        <div class="section-header">
-          <div>
-            <div class="section-title-row">
+          <div class="group">
+            <div class="group-head">
               <h2>Saved Q&amp;A</h2>
-              <span id="savedQaStatus" class="save-indicator" aria-live="polite"><span aria-hidden="true">✓</span> Auto saved</span>
+              <span id="savedQaStatus" class="save-indicator" aria-live="polite"></span>
             </div>
-            <p>Limit the number of saved answers retained for each paper.</p>
+            <label class="row">
+              <span class="row-label">Per paper</span>
+              <input id="savedQaPerPaperLimit" class="narrow" type="number" min="1" step="1" inputmode="numeric">
+            </label>
           </div>
-        </div>
-        <div class="settings-grid">
-          <label class="full-width-field">
-            <span>Maximum saved Q&amp;A per paper</span>
-            <input id="savedQaPerPaperLimit" type="number" min="1" step="1" inputmode="numeric">
-          </label>
-        </div>
-      </section>
 
-      <section>
-        <div class="section-header">
-          <div>
-            <div class="section-title-row">
-              <h2>Chat Models</h2>
-              <span id="chatModelsStatus" class="save-indicator" aria-live="polite"><span aria-hidden="true">✓</span> Auto saved</span>
+          <div class="group">
+            <div class="group-head">
+              <h2>Comparative Reading</h2>
+              <button id="saveComparisonSettings" class="small" type="button">Save</button>
             </div>
-            <p>Choose models shown by /model and mark the default used when a browser session starts.</p>
+            <label class="row">
+              <span class="row-label">Papers at most</span>
+              <input id="comparisonPaperLimit" class="narrow" type="number" min="5" step="1" inputmode="numeric">
+            </label>
+            <label class="row">
+              <span class="row-label">Agent reads</span>
+              <select id="comparisonAgentReading">
+                <option value="abstract">Abstracts</option>
+                <option value="full">Full papers</option>
+              </select>
+            </label>
+            <div id="comparisonSettingsStatus" class="status"></div>
           </div>
-          <button id="refreshChatModels" type="button">Refresh</button>
-        </div>
-        <div id="chatModelList" class="chat-model-list"></div>
-      </section>
+        </section>
 
-      <section>
-        <div class="section-header">
-          <div>
-            <div class="section-title-row">
-              <h2>Parsing</h2>
-              <span id="parsingStatus" class="save-indicator" aria-live="polite"><span aria-hidden="true">✓</span> Auto saved</span>
+        <!-- AI -->
+        <section class="page" data-page="ai" role="tabpanel" hidden>
+          <div class="group">
+            <div class="group-head">
+              <h2>Local agent</h2>
+              <span id="aiProviderStatus" class="save-indicator" aria-live="polite"></span>
+              <button id="testAiProvider" class="small" type="button">Test</button>
             </div>
-            <p>Control whether newly opened PDF pages are parsed automatically.</p>
-          </div>
-        </div>
-        <div class="settings-grid">
-          <label class="full-width-field">
-            <span>AutoParse</span>
-            <span class="checkbox-row">
-              <input id="autoParse" type="checkbox">
-              <span>Automatically parse uncached PDF pages.</span>
-            </span>
-          </label>
-        </div>
-      </section>
-
-      <section>
-        <div class="section-header">
-          <div>
-            <div class="section-title-row">
-              <h2>Mode</h2>
-              <span id="aiModeStatus" class="save-indicator" aria-live="polite"><span aria-hidden="true">✓</span> Auto saved</span>
+            <label class="row">
+              <span class="row-label">Endpoint</span>
+              <input id="aiLocalEndpoint" type="url" placeholder="http://127.0.0.1:32177/ask">
+            </label>
+            <label class="row">
+              <span class="row-label">Token</span>
+              <input id="aiLocalAuthToken" type="password" autocomplete="off" placeholder="paper-chat-local">
+            </label>
+            <div class="row">
+              <span class="row-label">Start command</span>
+              <span class="command-row">
+                <input id="localAgentCommand" type="text" readonly aria-label="Terminal command">
+                <button id="copyLocalAgentCommand" class="small" type="button">Copy</button>
+              </span>
             </div>
-            <p>Debug mode generates placeholders without invoking a local CLI.</p>
           </div>
-        </div>
-        <div class="settings-grid">
-          <label class="full-width-field">
-            <span>Mode</span>
-            <span class="checkbox-row">
-              <input id="aiDebugMode" type="checkbox">
-              <span>Debug mode: use placeholder responses and skip API requests.</span>
-            </span>
-          </label>
-        </div>
-      </section>
 
-      <section>
-        <div class="section-header">
-          <div>
-            <div class="section-title-row">
-              <h2>System Prompt</h2>
-              <span id="aiSystemPromptStatus" class="save-indicator" aria-live="polite"><span aria-hidden="true">✓</span> Auto saved</span>
+          <div class="group">
+            <div class="group-head">
+              <h2>Models</h2>
+              <span id="chatModelsStatus" class="save-indicator" aria-live="polite"></span>
+              <button id="refreshChatModels" class="small" type="button" title="Reload the models the local agent offers">Refresh</button>
             </div>
-            <p>Applied to both single-paper and Comparative Reading requests.</p>
+            <div id="chatModelList" class="chat-model-list"></div>
           </div>
-        </div>
-        <div class="settings-grid">
-          <label class="full-width-field">
-            <span>System Prompt</span>
-            <textarea id="aiSystemPrompt" rows="5"></textarea>
-          </label>
-        </div>
-      </section>
 
-      <section>
-        <div class="section-header">
-          <div>
-            <h2>Comparative Reading</h2>
-            <p>Set how many papers can be included in one comparison, and what the agent reads from each.</p>
+          <div class="group">
+            <div class="group-head">
+              <h2>System prompt</h2>
+              <span id="aiSystemPromptStatus" class="save-indicator" aria-live="polite"></span>
+            </div>
+            <textarea id="aiSystemPrompt" rows="6" aria-label="System prompt"></textarea>
           </div>
-          <div class="actions">
-            <button id="saveComparisonSettings" type="button">Save</button>
-          </div>
-        </div>
-        <div class="settings-grid">
-          <label>
-            <span>Maximum papers</span>
-            <input id="comparisonPaperLimit" type="number" min="5" step="1" inputmode="numeric">
-          </label>
-          <label>
-            <span>Agent reads</span>
-            <select id="comparisonAgentReading">
-              <option value="abstract">Abstracts only (faster)</option>
-              <option value="full">Full papers</option>
-            </select>
-          </label>
-        </div>
-        <div id="comparisonSettingsStatus" class="status"></div>
-      </section>
 
-      <section>
-        <div class="section-header">
-          <div>
-            <h2>Single Paper Prompt Presets</h2>
-            <p>Slash prompts shown only in single-paper reading.</p>
+          <div class="group">
+            <div class="group-head">
+              <h2>Developer</h2>
+              <span id="aiModeStatus" class="save-indicator" aria-live="polite"></span>
+            </div>
+            <label class="row" title="Placeholder answers; no requests to the agent">
+              <span class="row-label">Debug mode</span>
+              <input id="aiDebugMode" class="switch" type="checkbox">
+            </label>
           </div>
-          <div class="actions">
-            <button id="addPreset" type="button">Add</button>
-            <button id="resetPresets" type="button">Reset</button>
-            <button id="savePresets" type="button">Save</button>
-          </div>
-        </div>
-        <div id="presetList" class="preset-list"></div>
-      </section>
+        </section>
 
-      <section>
-        <div class="section-header">
-          <div>
-            <h2>Comparative Reading Prompt Presets</h2>
-            <p>Slash prompts shown only in Comparative Reading.</p>
+        <!-- Prompts -->
+        <section class="page" data-page="prompts" role="tabpanel" hidden>
+          <div class="group">
+            <div class="group-head">
+              <h2>Single paper</h2>
+              <span class="group-actions">
+                <button id="addPreset" class="small" type="button">Add</button>
+                <button id="resetPresets" class="small quiet" type="button">Reset</button>
+                <button id="savePresets" class="small primary" type="button">Save</button>
+              </span>
+            </div>
+            <div id="presetList" class="preset-list"></div>
           </div>
-          <div class="actions">
-            <button id="addComparativePreset" type="button">Add</button>
-            <button id="resetComparativePresets" type="button">Reset</button>
-            <button id="saveComparativePresets" type="button">Save</button>
-          </div>
-        </div>
-        <div id="comparativePresetList" class="preset-list"></div>
-      </section>
 
-      <section>
-        <div class="section-header">
-          <div>
-            <h2>Maintenance</h2>
-            <p>Debug tools for local stored conversation data.</p>
+          <div class="group">
+            <div class="group-head">
+              <h2>Comparative Reading</h2>
+              <span class="group-actions">
+                <button id="addComparativePreset" class="small" type="button">Add</button>
+                <button id="resetComparativePresets" class="small quiet" type="button">Reset</button>
+                <button id="saveComparativePresets" class="small primary" type="button">Save</button>
+              </span>
+            </div>
+            <div id="comparativePresetList" class="preset-list"></div>
           </div>
-          <div class="actions">
-            <button id="stripStoredEmphasisMarkers" type="button">Strip stored emphasis</button>
-          </div>
-        </div>
-      </section>
+        </section>
 
-      <section>
-        <div class="section-header">
-          <div>
-            <h2>Full Backup</h2>
-            <p>Export all Board and Archive data, notes, conversations, and preferences together. Includes this device’s Local Agent settings. Restore fills missing records and settings.</p>
+        <!-- Sync & data -->
+        <section class="page" data-page="sync" role="tabpanel" hidden>
+          <div class="group">
+            <div class="group-head">
+              <h2>Google sync</h2>
+            </div>
+            <div class="row">
+              <span class="row-label" id="googleSyncAccount">Not connected</span>
+              <span class="group-actions">
+                <button id="googleSyncConnect" class="small primary" type="button" disabled>Connect</button>
+                <button id="googleSyncNow" class="small" type="button" hidden>Sync now</button>
+                <button id="googleSyncDisconnect" class="small quiet" type="button" hidden title="Local and cloud data are kept">Disconnect</button>
+              </span>
+            </div>
+            <div id="googleSyncStatus" class="status" role="status"></div>
+            <div class="row" id="toReadRow" hidden>
+              <span class="row-label">To-read folder <span class="row-hint">red underlines</span></span>
+              <span class="group-actions">
+                <span id="toReadStatus" class="save-indicator shown"></span>
+                <button id="toReadAllow" class="small primary" type="button" hidden>Allow access</button>
+                <a id="toReadOpen" class="button-link small" target="_blank" rel="noopener" hidden>Open in Drive</a>
+              </span>
+            </div>
           </div>
-          <div class="actions">
-            <button id="exportLocalBackup" type="button">Export full backup</button>
-            <button id="restoreLocalBackup" type="button">Restore full backup</button>
-          </div>
-        </div>
-        <input id="localBackupFile" type="file" accept="application/json,.json" hidden>
-        <div id="localBackupStatus" class="status" role="status"></div>
-      </section>
 
-      <section>
-        <div class="section-header">
-          <div>
-            <h2>Import Library</h2>
-            <p>Restore papers and comparative readings from a Paper Toaster archive. Existing records are skipped.</p>
+          <div class="group">
+            <div class="group-head">
+              <h2>Backup</h2>
+            </div>
+            <div class="row">
+              <span class="row-label">Full backup</span>
+              <span class="group-actions">
+                <button id="exportLocalBackup" class="small" type="button" title="Everything on the Board and in the Archive, with notes, conversations and settings">Export</button>
+                <button id="restoreLocalBackup" class="small" type="button" title="Adds what is missing; nothing is overwritten">Restore</button>
+              </span>
+            </div>
+            <input id="localBackupFile" type="file" accept="application/json,.json" hidden>
+            <div id="localBackupStatus" class="status" role="status"></div>
+            <div class="row">
+              <span class="row-label">Library archive</span>
+              <button id="importLibraryArchive" class="small" type="button" title="Papers and comparisons from a Paper Toaster archive; existing ones are skipped">Import</button>
+            </div>
+            <input id="libraryArchiveFile" type="file" accept="application/json,.json" hidden>
+            <div id="libraryImportStatus" class="status" role="status"></div>
           </div>
-          <div class="actions">
-            <button id="importLibraryArchive" type="button">Import</button>
-          </div>
-        </div>
-        <input id="libraryArchiveFile" type="file" accept="application/json,.json" hidden>
-        <div id="libraryImportStatus" class="status" role="status"></div>
-      </section>
 
-      <div id="status" class="status" role="status"></div>
-    </main>
+          <div class="group">
+            <div class="group-head">
+              <h2>Maintenance</h2>
+            </div>
+            <div class="row">
+              <span class="row-label">Stored emphasis markers</span>
+              <button id="stripStoredEmphasisMarkers" class="small quiet" type="button">Strip</button>
+            </div>
+          </div>
+        </section>
+
+        <div id="status" class="status" role="status"></div>
+      </main>
+    </div>
     <template id="presetTemplate">
       <article class="preset-row">
-        <label>
-          <span>Name</span>
-          <input class="preset-label" type="text" placeholder="Explain with examples">
-        </label>
-        <label>
-          <span>Prompt</span>
-          <textarea class="preset-prompt" rows="3" placeholder="Explain this selected passage..."></textarea>
-        </label>
-        <button class="delete-preset" type="button">Delete</button>
+        <input class="preset-label" type="text" placeholder="Name" aria-label="Name">
+        <textarea class="preset-prompt" rows="3" placeholder="Prompt" aria-label="Prompt"></textarea>
+        <button class="delete-preset" type="button" aria-label="Delete" title="Delete"></button>
       </article>
     </template>
+    <script type="module" src="./options-tabs.js"></script>
     <script type="module" src="./options.js"></script>
+    <script type="module" src="../components/to-read-controls.js"></script>
   </body>
 </html>

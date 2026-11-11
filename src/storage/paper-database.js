@@ -1,5 +1,5 @@
 export const DB_NAME = "pdf-ai-inspector";
-export const DB_VERSION = 11;
+export const DB_VERSION = 12;
 export const SYNC_META_STORE = "googleSyncMetadata";
 
 export const PAPER_STORE = "papers";
@@ -18,6 +18,17 @@ export const PAPER_METADATA_STORE = "paperMetadata";
 // Saved copies of local PDFs, keyed by SHA-256. Synced as separate Drive files,
 // not inside the library replica.
 export const LOCAL_PDF_STORE = "pdfFiles";
+// Highlights and area selections made in the Reader, keyed by id. Synced.
+export const PAPER_ANNOTATION_STORE = "paperAnnotations";
+// Mind map cards, keyed by id; each belongs to one paper's map. Synced.
+export const MIND_MAP_NODE_STORE = "mindMapNodes";
+// One record per paper that has a mind map: its root title and saved PDF. Synced.
+export const MIND_MAP_STORE = "mindMaps";
+// PDF bytes the Reader fetched, keyed by document key. A local cache.
+export const READER_PDF_CACHE_STORE = "readerPdfCache";
+// Images rendered from area selections, keyed by annotation id. Rebuilt from
+// the PDF on each device, so not synced.
+export const ANNOTATION_IMAGE_STORE = "annotationImages";
 
 const OBSOLETE_STORES = ["labels", "paperLabels"];
 
@@ -116,6 +127,14 @@ function openAtVersion(version) {
       ensureStore(db, transaction, PAPER_FIGURE_STORE, { keyPath: "documentKey" });
       ensureStore(db, transaction, PAPER_METADATA_STORE, { keyPath: "documentKey" });
       ensureStore(db, transaction, LOCAL_PDF_STORE, { keyPath: "sha256" });
+
+      const annotations = ensureStore(db, transaction, PAPER_ANNOTATION_STORE, { keyPath: "id" });
+      ensureIndex(annotations, "byDocumentKey", "documentKey", { unique: false });
+      const mindMapNodes = ensureStore(db, transaction, MIND_MAP_NODE_STORE, { keyPath: "id" });
+      ensureIndex(mindMapNodes, "byDocumentKey", "documentKey", { unique: false });
+      ensureStore(db, transaction, MIND_MAP_STORE, { keyPath: "documentKey" });
+      ensureStore(db, transaction, READER_PDF_CACHE_STORE, { keyPath: "documentKey" });
+      ensureStore(db, transaction, ANNOTATION_IMAGE_STORE, { keyPath: "annotationId" });
 
       backfillSavedDocumentKeys(transaction);
     };
