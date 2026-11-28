@@ -682,3 +682,153 @@ body.inking .textLayer {
 .reader-ink-tools[hidden] {
   display: none;
 }
+
+/* ---- Citation cards: hover a citation to preview it, click to pin ---- */
+.reader-viewer-container.cite-pointer .textLayer {
+  cursor: pointer;
+}
+
+.reader-cite-popover {
+  position: fixed;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 16px));
+  max-height: min(440px, calc(100vh - 16px));
+  box-sizing: border-box;
+  border: 1px solid var(--reader-border);
+  border-radius: 12px;
+  background: var(--reader-surface);
+  box-shadow: 0 10px 28px rgba(24, 24, 24, 0.16);
+  backdrop-filter: blur(14px);
+  color: #262626;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.reader-cite-popover.pinned {
+  border-color: rgba(82, 82, 82, 0.28);
+  box-shadow: 0 12px 32px rgba(24, 24, 24, 0.22);
+}
+
+.reader-cite-popover .cite-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 0 12px;
+  color: #8a8a8a;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.reader-cite-popover.pinned .cite-head {
+  cursor: grab;
+}
+
+.reader-cite-popover .cite-heading {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-cite-popover.pinned .cite-pin {
+  display: none;
+}
+
+.reader-cite-popover .reader-icon-button {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+}
+
+.reader-cite-popover .reader-icon-button .reader-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.reader-cite-popover .cite-body {
+  overflow-y: auto;
+  padding: 2px 12px 10px;
+}
+
+.reader-cite-popover .cite-entry + .cite-entry {
+  margin-top: 8px;
+  border-top: 1px solid var(--reader-border);
+  padding-top: 8px;
+}
+
+.reader-cite-popover .cite-title {
+  color: #1f1f1f;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.reader-cite-popover .cite-authors,
+.reader-cite-popover .cite-meta {
+  margin-top: 2px;
+  color: #595959;
+}
+
+.reader-cite-popover .cite-authors:empty,
+.reader-cite-popover .cite-meta:empty {
+  display: none;
+}
+
+.reader-cite-popover .cite-status {
+  margin-top: 4px;
+  color: #8a8a8a;
+  font-style: italic;
+}
+
+.reader-cite-popover .cite-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+}
+
+.reader-cite-popover .cite-links a,
+.reader-cite-popover .cite-jump {
+  border: 0;
+  padding: 0;
+  color: #2f6fb3;
+  background: none;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.reader-cite-popover .cite-links a:hover,
+.reader-cite-popover .cite-jump:hover {
+  text-decoration: underline;
+}
+
+.reader-cite-popover .cite-jump {
+  color: #595959;
+}
+
+.reader-cite-popover .cite-raw {
+  margin-top: 6px;
+  color: #8a8a8a;
+}
+
+.reader-cite-popover .cite-raw summary {
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.reader-cite-popover .cite-raw p {
+  margin: 4px 0 0;
+  color: #595959;
+  font-size: 11px;
+  user-select: text;
+}
+
+.reader-cite-popover .cite-more {
+  margin: 8px 0 0;
+  color: #8a8a8a;
+}

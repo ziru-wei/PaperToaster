@@ -8,6 +8,7 @@ import { attachInkWriting, createInkBar, createInkSurface } from "../ink/ink.js"
 import * as pdfjsLib from "../../vendor/pdfjs/pdf.mjs";
 import { MessageType } from "../shared/messages.js";
 import { attachSplitScreenMenu } from "../components/split-screen-menu.js";
+import { attachCitationPreviews } from "./citation-popover.js";
 import {
   getDocumentMemoryKey,
   getLocalPdfHashFromUrl,
@@ -117,6 +118,11 @@ const pdfViewer = new PDFViewer({
   annotationMode: pdfjsLib.AnnotationMode.ENABLE
 });
 linkService.setViewer(pdfViewer);
+const citationPreviews = attachCitationPreviews({
+  container: elements.container,
+  linkService,
+  iconUrl: (icon) => chrome.runtime.getURL(`src/assets/icons/${icon}.svg`)
+});
 
 // ---------------------------------------------------------------- loading
 
@@ -194,6 +200,7 @@ async function start() {
   }
   pdfViewer.setDocument(state.pdf);
   linkService.setDocument(state.pdf, null);
+  citationPreviews.setDocument(state.pdf);
   elements.pageCount.textContent = `/ ${state.pdf.numPages}`;
   elements.pageNumber.max = String(state.pdf.numPages);
   elements.status.hidden = true;
@@ -1099,7 +1106,7 @@ window.addEventListener("mouseup", async (event) => {
     }
     return;
   }
-  if (event.target.closest?.(".reader-popover, .reader-toolbar, .reader-find, .reader-outline, .pt-ink-bar")) return;
+  if (event.target.closest?.(".reader-popover, .reader-cite-popover, .reader-toolbar, .reader-find, .reader-outline, .pt-ink-bar")) return;
   if (state.inking) return;
   // Let the selection settle before reading it.
   window.setTimeout(() => {
