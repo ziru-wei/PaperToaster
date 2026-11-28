@@ -1988,7 +1988,8 @@ function createPaperListResizeHandle(property, { container, listProperties, visi
 function attachPaperListHeaderReordering(header, { listProperties, onUpdateViewProperties }) {
   header.addEventListener("pointerdown", (event) => {
     const cell = event.target.closest(".paper-list-header-cell");
-    if (!cell || event.button !== 0 || event.target.closest(".paper-list-resize-handle, .paper-list-header-rename")) {
+    // Control-click is a right-click on a Mac: leave it to the column menu.
+    if (!cell || event.button !== 0 || event.ctrlKey || event.target.closest(".paper-list-resize-handle, .paper-list-header-rename")) {
       return;
     }
     const cells = [...header.querySelectorAll(".paper-list-header-cell")];
@@ -2251,16 +2252,24 @@ function openPropertyOptionsMenu({ anchorRect, label, sections }) {
     event.stopImmediatePropagation();
     close();
   };
+  // A two-finger click on a Mac trackpad often scrolls a pixel or two as it
+  // lands; that must not close the menu it just opened. Scrolling inside the
+  // menu doesn't close it either.
+  const openedAt = performance.now();
+  const handleScroll = (event) => {
+    if (performance.now() - openedAt < 400 || menu.contains(event.target)) return;
+    close();
+  };
   function close() {
     document.removeEventListener("pointerdown", handlePointerDown, true);
     document.removeEventListener("keydown", handleKeydown, true);
-    window.removeEventListener("scroll", close, true);
+    window.removeEventListener("scroll", handleScroll, true);
     menu.remove();
   }
   menu._close = close;
   document.addEventListener("pointerdown", handlePointerDown, true);
   document.addEventListener("keydown", handleKeydown, true);
-  window.addEventListener("scroll", close, true);
+  window.addEventListener("scroll", handleScroll, true);
 }
 
 // A right-click spot as a zero-size anchor, so menus open at the pointer.
