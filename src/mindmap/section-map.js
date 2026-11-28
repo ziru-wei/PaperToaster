@@ -1,0 +1,321 @@
+// "Map the sections": one click puts a paper's main sections and their
+// subsections into its mind map, as if the person had highlighted each heading
+// in the PDF by hand: section headings in cyan, subsection headings in gray,
+// sections under the paper's title and subsections under their section.
+//
+// The main sections are the ones after Related Work and before Discussion
+// (neither included). Pure logic, so it runs the same in the panel and in tests;
+// reading the PDF itself is in section-map-pdf.js.
+
+import { createNodeAt, createRecordId } from "./mindmap-model.js";
+
+export const SECTION_COLOR = "cyan";
+export const SUBSECTION_COLOR = "gray";
+
+// Leading numbering on a heading: "3", "3.1", "3.1.", "III.", "A.", "A.1".
+const NUMBERING = /^\s*(?:(?:\d+|[ivxlc]+|[a-z])(?:\.\d+)*\.?|§\s*\d+(?:\.\d+)*)\s+(?=\S)/i;
+
+export function stripNumbering(title) {
+  const text = String(title || "").trim();
+  const stripped = text.replace(NUMBERING, "");
+  // A heading that is only a word like "A" or "I" is not numbering plus nothing.
+  return stripped || text;
+}
+
+// Lowercase letters and digits only: what headings are compared by.
+export function normalizeHeadingText(value) {
+  return String(value || "")
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/ﬁ/g, "fi")
+    .replace(/ﬂ/g, "fl")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+function core(title) {
+  return normalizeHeadingText(stripNumbering(title));
+}
+
+// Where the main sections start: right after the last of these.
+export function isRelatedWorkHeading(title) {
+  const text = core(title);
+  return /relatedwork|relatedliterature|relatedresearch|relatedstudies|priorwork|previouswork|literaturereview|reviewofliterature|stateoftheart/.test(text)
+    || /^background/.test(text);
+}
+
+export function isIntroductionHeading(title) {
+  return /^introduction/.test(core(title));
+}
+
+// Where they end: at Discussion. "Results and Discussion" is a main section.
+export function isDiscussionHeading(title) {
+  return /^(generaldiscussion|discussion)/.test(core(title));
+}
+
+// When there is no Discussion: the closing sections.
+export function isClosingHeading(title) {
+  return /^(conclusions?|concludingremarks|summary|limitations?|futurework|implications)/.test(core(title));
+}
+
+// Never main sections: back matter and front matter.
+export function isBackMatterHeading(title) {
+  return /^(references?|bibliography|acknowledge?ments?|appendix|appendices|supplementary|funding|ethicsstatement|authorcontributions)/.test(core(title));
+}
+
+export function isFrontMatterHeading(title) {
+  return /^(abstract|keywords|ccsconcepts|acmreferenceformat)/.test(core(title));
+}
+
+// `entries`: the paper's outline in reading order, [{ title, depth, page, y? }].
+// Resolves to { sections: [{ ...entry, children: [entry] }], start, end }:
+// `start` / `end` name the headings the range runs between ("" when it runs
+// from the first section or to the last), and `startFallback` says the range
+// started after the Introduction because there was no Related Work.
+export function selectMainSections(entries) {
+  const list = (entries || []).filter((entry) => String(entry?.title || "").trim());
+  if (!list.length) return { sections: [], start: "", end: "", startFallback: false };
+  const minDepth = Math.min(...list.map((entry) => entry.depth || 0));
+  // An outline with the paper's title as its only top entry lists the sections one level down.
+  let sectionDepth = minDepth;
+  const top = list.filter((entry) => (entry.depth || 0) === minDepth);
+  if (top.length === 1 && list.some((entry) => (entry.depth || 0) === minDepth + 1)) sectionDepth = minDepth + 1;
+
+  const sections = [];
+  list.forEach((entry, index) => {
+    const depth = entry.depth || 0;
+    if (depth === sectionDepth) sections.push({ ...entry, index, children: [] });
+    else if (depth === sectionDepth + 1 && sections.length) {
+      const parent = sections.at(-1);
+      // Only direct subsections: nothing at or above the section's level came in between.
+      const between = list.slice(parent.index + 1, index);
+      if (!between.some((item) => (item.depth || 0) <= sectionDepth)) parent.children.push({ ...entry });
+    }
+  });
+
+  // Back matter ends everything.
+  let last = sections.findIndex((section) => isBackMatterHeading(section.title));
+  if (last < 0) last = sections.length;
+
+  let startIndex = -1;
+  for (let i = 0; i < last; i += 1) {
+    if (isDiscussionHeading(sections[i].title) || isClosingHeading(sections[i].title)) break;
+    if (isRelatedWorkHeading(sections[i].title)) startIndex = i;
+  }
+  let startFallback = false;
+  if (startIndex < 0) {
+    startIndex = sections.slice(0, last).findIndex((section) => isIntroductionHeading(section.title));
+    startFallback = true;
+  }
+  let endIndex = sections.findIndex((section, i) => i > startIndex && i < last && isDiscussionHeading(section.title));
+  if (endIndex < 0) endIndex = sections.findIndex((section, i) => i > startIndex && i < last && isClosingHeading(section.title));
+  if (endIndex < 0) endIndex = last;
+
+  const chosen = sections
+    .slice(startIndex + 1, endIndex)
+    .filter((section) => !isFrontMatterHeading(section.title))
+    .map(({ index, ...section }) => section);
+  return {
+    sections: chosen,
+    start: startIndex >= 0 ? sections[startIndex].title : "",
+    end: endIndex < sections.length ? sections[endIndex].title : "",
+    startFallback
+  };
+}
+
+// ---- Finding a heading on its page ----
+//
+// `items`: a page's text runs in PDF points (y up): [{ str, x, y (baseline),
+// width, size (font size) }]. Resolves to { text, rects } (one rect per line,
+// as a highlight would have) or null.
+
+function groupLines(items) {
+  const sorted = items
+    .filter((item) => item.str && item.str.trim() && item.size > 0)
+    .sort((left, right) => (right.y - left.y) || (left.x - right.x));
+  const lines = [];
+  for (const item of sorted) {
+    const line = lines.find((candidate) => Math.abs(candidate.y - item.y) <= Math.min(candidate.size, item.size) * 0.35);
+    if (line) {
+      line.items.push(item);
+      line.size = Math.max(line.size, item.size);
+    } else {
+      lines.push({ y: item.y, size: item.size, items: [item] });
+    }
+  }
+  for (const line of lines) line.items.sort((left, right) => left.x - right.x);
+  return lines.sort((left, right) => right.y - left.y);
+}
+
+// The normalized text of a run of items, with each character's item.
+function indexItems(items) {
+  let text = "";
+  const owners = [];
+  const starts = new Set();
+  const ends = new Set();
+  items.forEach((item, index) => {
+    const normalized = normalizeHeadingText(item.str);
+    if (!normalized) return;
+    starts.add(text.length);
+    // A run like "3.1  Architecture": the heading also starts after its numbering.
+    const rest = normalizeHeadingText(stripNumbering(item.str));
+    if (rest && rest !== normalized && normalized.endsWith(rest)) starts.add(text.length + normalized.length - rest.length);
+    for (const char of normalized) {
+      text += char;
+      owners.push(index);
+    }
+    ends.add(text.length);
+  });
+  return { text, owners, starts, ends };
+}
+
+function isNumberingText(value) {
+  return /^\s*(?:(?:\d+|[ivxlc]+|[a-z])(?:\.\d+)*\.?|§)\s*$/i.test(String(value || ""));
+}
+
+function itemRect(item) {
+  return { x1: item.x, y1: item.y - item.size * 0.22, x2: item.x + item.width, y2: item.y + item.size * 0.8 };
+}
+
+function median(values) {
+  const sorted = [...values].sort((left, right) => left - right);
+  return sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+}
+
+export function locateHeading(items, title, { page = 1, y = null } = {}) {
+  const target = core(title);
+  if (!target) return null;
+  const lines = groupLines(items || []);
+  if (!lines.length) return null;
+  const bodySize = median((items || []).filter((item) => item.str?.trim()).map((item) => item.size));
+  let best = null;
+
+  const consider = (runItems, lineIndexes) => {
+    const { text, owners, starts, ends } = indexItems(runItems);
+    let from = text.indexOf(target);
+    while (from >= 0) {
+      const to = from + target.length;
+      // A heading is its own text run(s): the match starts and ends on run boundaries.
+      if (starts.has(from) && ends.has(to)) {
+        let first = owners[from];
+        const lastItem = owners[to - 1];
+        // Numbering just before ("3", "3.1") belongs to the heading.
+        const before = runItems[first - 1];
+        if (before && isNumberingText(before.str) && before.x < runItems[first].x) first -= 1;
+        const covered = runItems.slice(first, lastItem + 1);
+        const size = Math.max(...covered.map((item) => item.size));
+        let score = 0;
+        if (bodySize && size > bodySize * 1.05) score += 3;
+        if (/bold|black|heavy|semibold|medium/i.test(covered.map((item) => item.fontName || "").join(" "))) score += 1;
+        // It starts its line (or its column): nothing just before it on the line.
+        const previous = runItems[first - 1];
+        if (!previous || covered[0].x - (previous.x + previous.width) > size * 2) score += 2;
+        if (Number.isFinite(y)) score -= Math.min(4, Math.abs(covered[0].y - y) / 100);
+        score -= lineIndexes.length - 1;
+        if (!best || score > best.score) best = { score, covered };
+      }
+      from = text.indexOf(target, from + 1);
+    }
+  };
+
+  lines.forEach((line, index) => {
+    consider(line.items, [index]);
+    // A heading that wraps onto a second line.
+    const next = lines[index + 1];
+    if (next && line.y - next.y <= Math.max(line.size, next.size) * 1.8) {
+      consider([...line.items, ...next.items], [index, index + 1]);
+    }
+  });
+  if (!best) return null;
+
+  const rects = [];
+  for (const item of best.covered) {
+    const rect = { page, ...itemRect(item) };
+    const line = rects.find((other) => Math.abs((other.y1 + other.y2) / 2 - (rect.y1 + rect.y2) / 2) <= item.size * 0.35);
+    if (line) {
+      line.x1 = Math.min(line.x1, rect.x1);
+      line.x2 = Math.max(line.x2, rect.x2);
+      line.y1 = Math.min(line.y1, rect.y1);
+      line.y2 = Math.max(line.y2, rect.y2);
+    } else {
+      rects.push(rect);
+    }
+  }
+  const text = best.covered.map((item) => item.str).join(" ").replace(/\s+/g, " ").trim();
+  return { text, rects };
+}
+
+// ---- Turning the sections into cards ----
+
+function sameHeading(annotation, page, text) {
+  return annotation.kind === "text"
+    && annotation.page === page
+    && normalizeHeadingText(stripNumbering(annotation.text)) === normalizeHeadingText(stripNumbering(text));
+}
+
+// `sections`: from selectMainSections, each heading (and child) with
+// `found: { text, rects } | null` from locateHeading. A heading already
+// highlighted (same page, same text) keeps its highlight and card.
+// Resolves to { putAnnotations, putNodes, counts }.
+export function buildSectionCards({ documentKey, sections, nodes = [], annotations = [], now = Date.now() }) {
+  let allNodes = [...nodes];
+  const allAnnotations = [...annotations];
+  const putAnnotations = [];
+  const putNodes = [];
+  const counts = { sections: 0, subsections: 0, highlighted: 0, notFound: [], existing: 0 };
+
+  const place = (heading, parentId, color) => {
+    const page = heading.found?.rects[0]?.page || heading.page || 1;
+    const text = heading.found?.text || String(heading.title || "").trim();
+    if (heading.found) {
+      const existing = allAnnotations.find((annotation) => sameHeading(annotation, page, text));
+      if (existing) {
+        const node = allNodes.find((item) => item.annotationId === existing.id);
+        counts.existing += 1;
+        if (node) return node.id;
+        const created = createNodeAt(allNodes, { documentKey, parentId, annotationId: existing.id, now });
+        allNodes = [...allNodes, created];
+        putNodes.push(created);
+        return created.id;
+      }
+      const annotation = {
+        id: createRecordId("ann"),
+        documentKey,
+        kind: "text",
+        page,
+        rects: heading.found.rects,
+        text,
+        color,
+        style: "fill",
+        createdAt: now,
+        updatedAt: now
+      };
+      allAnnotations.push(annotation);
+      putAnnotations.push(annotation);
+      counts.highlighted += 1;
+      const node = createNodeAt(allNodes, { documentKey, parentId, annotationId: annotation.id, now });
+      allNodes = [...allNodes, node];
+      putNodes.push(node);
+      return node.id;
+    }
+    // Not found on the page: still a card (typed), so the structure is whole.
+    counts.notFound.push(text);
+    const existingCard = allNodes.find((item) => !item.annotationId && (item.parentId || "") === (parentId || "")
+      && normalizeHeadingText(item.text) === normalizeHeadingText(text));
+    if (existingCard) return existingCard.id;
+    const node = createNodeAt(allNodes, { documentKey, parentId, text, now });
+    allNodes = [...allNodes, node];
+    putNodes.push(node);
+    return node.id;
+  };
+
+  for (const section of sections) {
+    const sectionId = place(section, "", SECTION_COLOR);
+    counts.sections += 1;
+    for (const child of section.children || []) {
+      place(child, sectionId, SUBSECTION_COLOR);
+      counts.subsections += 1;
+    }
+  }
+  return { putAnnotations, putNodes, counts };
+}
