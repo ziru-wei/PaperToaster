@@ -1515,7 +1515,11 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       swatch.addEventListener("click", () => {
         hideContextMenu();
         // A tint replaces the dark background of a typed card.
-        updateNode(nodeId, { tint, ...(node.theme === "dark" ? { theme: "light" } : {}) });
+        const now = Date.now();
+        const ids = state.selected.has(nodeId) ? [...state.selected] : [nodeId];
+        const putNodes = ids.map((id) => state.nodes.find((item) => item.id === id)).filter(Boolean)
+          .map((item) => ({ ...item, tint, ...(item.theme === "dark" ? { theme: "light" } : {}), updatedAt: now }));
+        if (putNodes.length) commit({ putNodes });
       });
       swatches.append(swatch);
     }
@@ -1569,11 +1573,94 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     if (state.inkNodeId && !event.target.closest?.(".pt-ink-layer.writing, .pt-ink-bar")) stopMapInk();
   }, true);
 
+  // Panning the map: the middle mouse button, or space held, drags it
+  // anywhere (a trackpad scroll pans too). A plain drag on blank canvas
+  // draws a selection box instead.
+  let spaceHeld = false;
+  let spacePanned = false;
+  const marquee = el("div", "mindmap-marquee");
+  marquee.hidden = true;
+  root.append(marquee);
+
+  function startPan(event) {
+    event.preventDefault();
+    const start = { x: event.clientX, y: event.clientY, pan: { ...state.pan } };
+    root.classList.add("panning");
+    const move = (moveEvent) => {
+      spacePanned = true;
+      state.pan = { x: start.pan.x + moveEvent.clientX - start.x, y: start.pan.y + moveEvent.clientY - start.y };
+      applyTransform();
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      root.classList.remove("panning");
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+  }
+
+  // Cards the box touches are selected; with shift (or ⌘/ctrl) they are
+  // added to the cards already selected.
+  function startMarquee(event) {
+    const start = { x: event.clientX, y: event.clientY };
+    const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+    const base = additive ? new Set(state.selected) : new Set();
+    let active = false;
+    const move = (moveEvent) => {
+      if (!active && Math.hypot(moveEvent.clientX - start.x, moveEvent.clientY - start.y) < DRAG_THRESHOLD) return;
+      active = true;
+      const box = {
+        left: Math.min(start.x, moveEvent.clientX),
+        right: Math.max(start.x, moveEvent.clientX),
+        top: Math.min(start.y, moveEvent.clientY),
+        bottom: Math.max(start.y, moveEvent.clientY)
+      };
+      const bounds = root.getBoundingClientRect();
+      marquee.hidden = false;
+      Object.assign(marquee.style, {
+        left: `${box.left - bounds.left}px`,
+        top: `${box.top - bounds.top}px`,
+        width: `${box.right - box.left}px`,
+        height: `${box.bottom - box.top}px`
+      });
+      const hits = [...cards.querySelectorAll(".mindmap-card:not(.mindmap-root)")].filter((card) => {
+        const rect = card.getBoundingClientRect();
+        return rect.right >= box.left && rect.left <= box.right && rect.bottom >= box.top && rect.top <= box.bottom;
+      }).map((card) => card.dataset.nodeId);
+      state.selected = new Set([...base, ...hits]);
+      state.primary = hits.at(-1) || [...state.selected].at(-1) || ROOT_ID;
+      renderSelection();
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      marquee.hidden = true;
+      // A click on blank canvas (no box drawn) selects the title, as before.
+      if (!active) {
+        if (!additive) selectOnly(ROOT_ID);
+        return;
+      }
+      persistSelection();
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+  }
+
   function attachPointerHandling(surface, { pannable }) {
     surface.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 || event.target.closest("button, textarea, input")) return;
+      if ((event.button !== 0 && event.button !== 1) || event.target.closest("button, textarea, input")) return;
       surface.focus({ preventScroll: true });
       hideContextMenu();
+      if (pannable && (event.button === 1 || spaceHeld)) {
+        startPan(event);
+        return;
+      }
+      if (event.button !== 0) return;
       const linkHit = event.target.closest?.(".mindmap-link-hit");
       if (linkHit) {
         selectLink(linkHit.dataset.linkId);
@@ -1588,6 +1675,10 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const element = getNodeElement(event.target);
       const start = { x: event.clientX, y: event.clientY, pan: { ...state.pan } };
       const nodeId = element ? element.dataset.nodeId : null;
+      if (nodeId === null && pannable) {
+        startMarquee(event);
+        return;
+      }
       let dragging = false;
       let dragIds = [];
       let movingIds = new Set();
@@ -1898,8 +1989,14 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       stopMapInk();
       selectLink("");
     } else if (event.key === " ") {
+      // Held, space turns a drag into panning; tapped, it folds the card
+      // (on release, so a pan does not also fold it).
       event.preventDefault();
-      if (state.primary !== ROOT_ID) toggleCollapsed(state.primary);
+      if (!event.repeat) {
+        spaceHeld = true;
+        spacePanned = false;
+        root.classList.add("space-pan");
+      }
     } else if (event.key === "F2") {
       event.preventDefault();
       startEditing(state.primary);
@@ -1907,6 +2004,18 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   }
 
   attachPointerHandling(canvas, { pannable: true });
+  const releaseSpace = () => {
+    spaceHeld = false;
+    root.classList.remove("space-pan");
+  };
+  canvas.addEventListener("keyup", (event) => {
+    if (event.key !== " " || !spaceHeld) return;
+    const fold = !spacePanned && state.primary !== ROOT_ID;
+    releaseSpace();
+    if (fold) toggleCollapsed(state.primary);
+  });
+  canvas.addEventListener("blur", releaseSpace);
+  window.addEventListener("blur", releaseSpace);
   // Cmd/Ctrl+Z works anywhere in the panel, not only on the focused canvas.
   root.addEventListener("keydown", (event) => {
     if (event.target === canvas || event.target.closest("textarea, input")) return;
