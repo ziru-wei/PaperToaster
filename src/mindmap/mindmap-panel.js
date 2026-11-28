@@ -27,6 +27,7 @@ import {
   moveNode
 } from "./mindmap-model.js";
 import { layoutMindMap, layoutTwoSidedMindMap } from "./mindmap-layout.js";
+import { buildSectionCards } from "./section-map.js";
 import {
   getAnnotationImages,
   getPageInkStrokes,
@@ -130,10 +131,19 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   const kanbanOptionsMenu = el("div", "mindmap-context-menu mindmap-kanban-options");
   kanbanOptionsMenu.hidden = true;
   kanbanOptionsMenu.setAttribute("role", "menu");
+  // Map the sections: puts the paper's main sections and subsections in the map.
+  const sectionsButton = el("button", "mindmap-sections-button");
+  sectionsButton.type = "button";
+  sectionsButton.title = "Map the sections (after Related Work, before Discussion)";
+  sectionsButton.setAttribute("aria-label", "Map the sections");
+  sectionsButton.addEventListener("click", () => mapSections());
+  const sectionsNotice = el("div", "mindmap-sections-notice");
+  sectionsNotice.hidden = true;
+  sectionsNotice.setAttribute("role", "status");
   const empty = el("div", "mindmap-empty");
   const dropMark = el("div", "mindmap-drop-mark");
   dropMark.hidden = true;
-  root.append(canvas, kanban, viewSwitch, kanbanOptionsButton, kanbanOptionsMenu, empty, dropMark);
+  root.append(canvas, kanban, viewSwitch, kanbanOptionsButton, kanbanOptionsMenu, sectionsButton, sectionsNotice, empty, dropMark);
 
   function renderKanbanOptions() {
     const options = [
@@ -352,6 +362,54 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   // those highlights too. Both can be undone.
   let lastDeletion = null;
   const DOUBLE_DELETE_MS = 450;
+
+  let sectionsNoticeTimer = 0;
+  function showSectionsNotice(text) {
+    clearTimeout(sectionsNoticeTimer);
+    sectionsNotice.textContent = text;
+    sectionsNotice.hidden = !text;
+    if (text) sectionsNoticeTimer = setTimeout(() => { sectionsNotice.hidden = true; }, 6000);
+  }
+
+  // Highlights each main section heading in cyan and each subsection heading in
+  // gray, as if done by hand in the Reader, and puts them in the map: sections
+  // under the paper's title, subsections under their section. One undo step.
+  async function mapSections() {
+    if (!state.inLibrary || !state.documentKey || sectionsButton.disabled) return;
+    const documentKey = state.documentKey;
+    sectionsButton.disabled = true;
+    sectionsButton.classList.add("busy");
+    showSectionsNotice("Finding the sections…");
+    try {
+      // Loaded only when used: it brings PDF.js into the panel.
+      const { readPaperSections } = await import("./section-map-pdf.js");
+      const selection = await readPaperSections(documentKey);
+      if (documentKey !== state.documentKey) return;
+      if (!selection.sections.length) {
+        showSectionsNotice("No sections found between Related Work and Discussion.");
+        return;
+      }
+      const { putAnnotations, putNodes, counts } = buildSectionCards({
+        documentKey,
+        sections: selection.sections,
+        nodes: state.nodes,
+        annotations: [...state.annotations.values()]
+      });
+      if (putNodes.length || putAnnotations.length) await commit({ putAnnotations, putNodes });
+      const range = `${selection.start || "the start"} → ${selection.end || "the end"}`;
+      const parts = [`${counts.sections} sections, ${counts.subsections} subsections (${range})`];
+      if (selection.startFallback) parts.push("no Related Work, so started after the Introduction");
+      if (counts.existing) parts.push(`${counts.existing} already in the map`);
+      if (counts.notFound.length) parts.push(`${counts.notFound.length} heading${counts.notFound.length === 1 ? "" : "s"} not found in the PDF text, added as plain cards`);
+      showSectionsNotice(parts.join(" · "));
+    } catch (error) {
+      showSectionsNotice(error?.message || "Could not map the sections.");
+      console.debug("[Paper Toaster] Could not map the sections", error);
+    } finally {
+      sectionsButton.disabled = false;
+      sectionsButton.classList.remove("busy");
+    }
+  }
 
   async function deleteSelected() {
     if (lastDeletion && Date.now() - lastDeletion.at < DOUBLE_DELETE_MS) {
@@ -1117,6 +1175,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     kanban.hidden = blocked || state.view !== "kanban";
     kanbanOptionsButton.hidden = blocked || state.view !== "kanban";
     if (kanbanOptionsButton.hidden) kanbanOptionsMenu.hidden = true;
+    sectionsButton.hidden = blocked || state.view !== "map";
+    if (sectionsButton.hidden) sectionsNotice.hidden = true;
     mapTab.setAttribute("aria-selected", String(state.view === "map"));
     kanbanTab.setAttribute("aria-selected", String(state.view === "kanban"));
     if (blocked || !state.visible) return;

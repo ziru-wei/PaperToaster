@@ -6,7 +6,7 @@
     "test:sync": "node --test scripts/test-google-sync.js",
     "test:pdf": "node scripts/test-pdf-pipeline.js",
     "test:local-agent": "node --test scripts/test-local-agent-sessions.js scripts/test-local-agent-session-client.js",
-    "test:dashboard": "node --test scripts/test-dashboard-properties.js scripts/test-saved-views.js scripts/test-reader-mindmap.js",
+    "test:dashboard": "node --test scripts/test-dashboard-properties.js scripts/test-saved-views.js scripts/test-reader-mindmap.js scripts/test-section-map.js",
     "test:duplicates": "node --test scripts/test-duplicate-papers.js",
     "test:conversation": "node --test scripts/test-conversation-message-state.js",
     "build:liteparse": "mkdir -p vendor/liteparse && cp node_modules/@llamaindex/liteparse-wasm/pkg/liteparse_wasm.js vendor/liteparse/liteparse_wasm.js && cp node_modules/@llamaindex/liteparse-wasm/pkg/liteparse_wasm_bg.wasm vendor/liteparse/liteparse_wasm_bg.wasm",
