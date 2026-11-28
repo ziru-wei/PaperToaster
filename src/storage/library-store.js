@@ -225,6 +225,40 @@ export function normalizePaperShortNote(value) {
     .slice(0, MAX_PAPER_SHORT_NOTE_CHARS);
 }
 
+// Every paper's fields needed to spot duplicates, archived papers included.
+export async function listLibraryPapersForDuplicateCheck() {
+  const db = await openPaperDatabase();
+  const papers = await getAllFromStore(db, PAPER_STORE);
+  return papers
+    .filter((paper) => paper?.documentKey)
+    .map((paper) => ({
+      documentKey: paper.documentKey,
+      title: String(paper.title || ""),
+      canonicalUrl: paper.canonicalUrl || "",
+      createdAt: getTime(paper.createdAt),
+      archivedAt: normalizeArchivedAt(paper.archivedAt),
+      duplicateDismissedKeys: Array.isArray(paper.duplicateDismissedKeys)
+        ? paper.duplicateDismissedKeys.map(String).filter(Boolean)
+        : []
+    }));
+}
+
+// "Keep both": stops warning that `documentKey` duplicates `originalDocumentKey`.
+export async function dismissLibraryPaperDuplicate(documentKey, originalDocumentKey) {
+  const key = String(documentKey || "").trim();
+  const originalKey = String(originalDocumentKey || "").trim();
+  if (!key || !originalKey) return;
+  const db = await openPaperDatabase();
+  const transaction = db.transaction(PAPER_STORE, "readwrite");
+  const store = transaction.objectStore(PAPER_STORE);
+  const existing = await requestToPromise(store.get(key));
+  if (!existing) return;
+  const dismissed = new Set(Array.isArray(existing.duplicateDismissedKeys) ? existing.duplicateDismissedKeys : []);
+  dismissed.add(originalKey);
+  store.put({ ...existing, duplicateDismissedKeys: [...dismissed], updatedAt: Date.now() });
+  await transactionDone(transaction);
+}
+
 // The original "Label" column, kept for callers that set a single label.
 export function setLibraryPaperGroup(documentKey, group, fallback = {}) {
   return setLibraryPaperLabels(documentKey, DEFAULT_LABEL_COLUMN_ID, normalizeLibraryPaperGroup(group) ? [group] : [], fallback);

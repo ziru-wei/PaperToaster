@@ -34,6 +34,19 @@ export function ensurePaperMetadata(papers, records, { onMetadata } = {}) {
   }
 }
 
+// Resolves to a paper's metadata record, looking it up now (in the same
+// one-at-a-time queue) when there is none or it is stale.
+export function getPaperMetadataNow(paper, record) {
+  const key = paper?.documentKey;
+  if (!key || !needsLookup(record)) return Promise.resolve(record || null);
+  const lookup = lookupChain.then(() => lookUp(paper, record));
+  lookupChain = lookup.catch(() => {});
+  return lookup.catch((error) => {
+    console.debug("[Paper Toaster] Metadata lookup failed", key, error);
+    return record || null;
+  });
+}
+
 function needsLookup(record) {
   if (!record || record.version !== PAPER_METADATA_VERSION) return true;
   const age = Date.now() - (Number(record.updatedAt) || 0);
