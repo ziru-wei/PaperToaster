@@ -6,6 +6,7 @@
 
 import * as pdfjsLib from "../../vendor/pdfjs/pdf.mjs";
 import { MessageType } from "../shared/messages.js";
+import { requestSidePanelPopOut } from "../shared/side-panel-window.js";
 import {
   getDocumentMemoryKey,
   getLocalPdfHashFromUrl,
@@ -1318,6 +1319,10 @@ function openInBrowser() {
   });
 }
 $("openNative").addEventListener("click", openInBrowser);
+// The side panel moves to a window of its own (e.g. on a second screen) and keeps following this tab.
+$("popOutSidePanel").addEventListener("click", () => {
+  requestSidePanelPopOut().catch((error) => console.error("[Paper Toaster] Could not pop out the side panel", error));
+});
 
 function getDownloadName() {
   const base = (state.title || "paper").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "paper";

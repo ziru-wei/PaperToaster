@@ -4,6 +4,7 @@ import {
   getLocalPdfViewerUrl,
   normalizeDocumentUrl
 } from "../storage/document-key.js";
+import { getTabTargetWindowId } from "../shared/side-panel-window.js";
 
 export async function openPaperUrlInExistingTab(url) {
   const targetUrl = normalizeOpenableUrl(url);
@@ -22,7 +23,7 @@ export async function openPaperUrlInExistingTab(url) {
     };
   }
 
-  const createdTab = await chrome.tabs.create({ url: targetUrl });
+  const createdTab = await createTab(targetUrl);
   return {
     action: "created",
     tabId: createdTab?.id || null,
@@ -51,13 +52,18 @@ export async function openExtensionPageInExistingTab(url) {
     };
   }
 
-  const createdTab = await chrome.tabs.create({ url: targetUrl });
+  const createdTab = await createTab(targetUrl);
   return {
     action: "created",
     tabId: createdTab?.id || null,
     windowId: createdTab?.windowId || null,
     url: createdTab?.url || targetUrl
   };
+}
+
+async function createTab(url) {
+  const windowId = await getTabTargetWindowId();
+  return chrome.tabs.create(Number.isInteger(windowId) ? { url, windowId } : { url });
 }
 
 async function findExistingPaperTab(targetUrl) {

@@ -3,6 +3,11 @@ import { registerGoogleSync, handleGoogleSyncMessage } from "../sync/google-sync
 import { getComparisonSettings } from "../storage/comparison-settings-store.js";
 import { openExtensionPageInExistingTab } from "../browser/open-paper-tab.js";
 import { handleReaderMessage, registerReaderTakeover } from "./reader-takeover.js";
+import {
+  getSidePanelPopoutWindowId,
+  popOutSidePanel,
+  registerSidePanelPopout
+} from "./side-panel-popout.js";
 import { unwrapReaderUrl } from "../storage/document-key.js";
 import {
   filterActiveLibraryDocumentKeys,
@@ -19,6 +24,7 @@ const LIBRARY_PAPER_CONTEXT_KEY = "libraryPaperContext";
 const selectionsByTab = new Map();
 registerGoogleSync();
 registerReaderTakeover();
+registerSidePanelPopout();
 let fallbackLibraryPaperContext = null;
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -202,6 +208,9 @@ async function handleMessage(message, sender) {
     case MessageType.LIBRARY_PAPER_ACTIVITY_CHANGED:
       return { ok: true };
 
+    case MessageType.POP_OUT_SIDE_PANEL:
+      return popOutSidePanel(sender);
+
     default:
       throw new Error(`Unknown message type: ${message?.type}`);
   }
@@ -351,6 +360,10 @@ function notifySelectionChanged(tab) {
 
 async function openPanelForTab(tab) {
   if (!tab?.windowId) {
+    return;
+  }
+  // While the panel lives in its own window, that window already follows along.
+  if (await getSidePanelPopoutWindowId()) {
     return;
   }
 
