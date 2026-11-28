@@ -86,7 +86,7 @@
     background:
     radial-gradient(circle, rgba(82, 82, 82, 0.13) 1px, transparent 1px) 0 0 / 18px 18px,
     #f3f3f3;
-  cursor: grab;
+  cursor: default;
   outline: none;
   touch-action: none;
   user-select: none;
@@ -949,4 +949,25 @@ section.kanban-column.drop-after {
 .mindmap-card.left-side:has(> .mindmap-collapse) {
   padding-right: 5px;
   padding-left: 9px;
+}
+
+/* Space held (or the middle button down) pans the map. */
+.mindmap-panel.space-pan .mindmap-canvas,
+.mindmap-panel.space-pan .mindmap-card {
+  cursor: grab;
+}
+
+.mindmap-panel.panning .mindmap-canvas,
+.mindmap-panel.panning .mindmap-card {
+  cursor: grabbing;
+}
+
+/* The selection box drawn by dragging on blank canvas. */
+.mindmap-marquee {
+  position: absolute;
+  z-index: 15;
+  border: 1px solid rgba(47, 111, 176, 0.7);
+  border-radius: 2px;
+  background: rgba(47, 111, 176, 0.1);
+  pointer-events: none;
 }
