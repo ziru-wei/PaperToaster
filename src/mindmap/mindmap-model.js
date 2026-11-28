@@ -145,6 +145,8 @@ export function moveNode(nodes, nodeId, parentId = "", index = null, now = Date.
     order: getOrderAt(siblings, index === null ? siblings.length : index),
     // Joining the tree ends a card's floating.
     floating: false,
+    // A gap dragged in its old column does not follow it to a new place.
+    dy: 0,
     updatedAt: now
   };
 }

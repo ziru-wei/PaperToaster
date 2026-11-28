@@ -22,6 +22,7 @@ import {
   getChildren,
   getNodePosition,
   getNodeText,
+  getSubtreeIds,
   groupChildren,
   isFloating,
   moveNode
@@ -40,6 +41,10 @@ import {
 } from "../storage/reader-notes-store.js";
 
 const ROOT_ID = "";
+// Light backgrounds a card can take from its right-click menu.
+const CARD_TINTS = ["yellow", "green", "blue", "pink", "purple", "gray"];
+// The layout's gap between cards in a column (layoutMindMap's vGap).
+const MAP_V_GAP = 10;
 const VIEW_KEY = "mindMapViewV2";
 // The order of the Kanban's columns, as the person dragged them.
 const KANBAN_ORDER_KEY = "mindMapKanbanOrderV1";
@@ -480,6 +485,33 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     if (putNodes.length) await commit({ putNodes });
   }
 
+  // Cards dragged up or down within their column keep the gap above them.
+  // A card under a sibling can close up to touching it, not past it.
+  async function shiftCards(nodeIds, shift) {
+    const now = Date.now();
+    const roots = nodeIds.filter((id) => !nodeIds.some((other) => other !== id && getSubtreeIds(state.nodes, other).includes(id)));
+    const putNodes = [];
+    for (const id of roots) {
+      const node = state.nodes.find((item) => item.id === id);
+      if (!node || isFloating(node)) continue;
+      const current = state.layout?.offsets?.get(id) ?? (Number(node.dy) || 0);
+      let dy = Math.round(current + shift);
+      if (!isFirstInColumn(node)) dy = Math.max(-MAP_V_GAP, dy);
+      if (dy !== (Number(node.dy) || 0)) putNodes.push({ ...node, dy, updatedAt: now });
+    }
+    if (putNodes.length) await commit({ putNodes });
+    else render();
+  }
+
+  // Whether a card is the top one among its parent's (shown) cards; under the
+  // title, among the cards on its own side.
+  function isFirstInColumn(node) {
+    const parentKey = node.parentId && state.nodes.some((item) => item.id === node.parentId) ? node.parentId : ROOT_ID;
+    let siblings = getChildren(state.nodes, parentKey);
+    if (parentKey === ROOT_ID) siblings = siblings.filter((item) => (item.side === "left") === (node.side === "left"));
+    return siblings[0]?.id === node.id;
+  }
+
   // Frees cards from the tree (or moves floating ones) so they sit at a spot
   // on the canvas; several cards keep their offsets from the first.
   async function floatCards(nodeIds, x, y) {
@@ -841,18 +873,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     if (annotation && (annotation.note || state.commentEditingId === node.id)) {
       fragment.append(createCommentCard(node, annotation));
     }
-    if (annotation) {
-      const meta = el("button", "mindmap-card-jump");
-      meta.type = "button";
-      meta.textContent = `p.${annotation.page} ↗`;
-      meta.title = "Go to this place in the PDF (double-click the card)";
-      meta.addEventListener("click", (event) => {
-        event.stopPropagation();
-        jumpTo(node.id);
-      });
-      meta.addEventListener("pointerdown", (event) => event.stopPropagation());
-      fragment.append(meta);
-    }
     return fragment;
   }
 
@@ -904,6 +924,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         card.classList.toggle("dark", node.theme === "dark");
         card.classList.toggle("handwritten", Boolean(node.handwritten));
       }
+      // A light tinted background, picked from the right-click menu.
+      if (CARD_TINTS.includes(node.tint)) card.dataset.tint = node.tint;
       applyCardColor(card, node);
       card.append(createCardContent(node));
       const count = (children.get(node.id) || []).length;
@@ -939,6 +961,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     // the root, and each floating card's own little tree from where it sits.
     const sizes = new Map([...elements].map(([id, element]) => [id, { width: element.offsetWidth, height: element.offsetHeight }]));
     const getSize = (id) => sizes.get(id) || { width: 0, height: 0 };
+    // Extra room a card was dragged to have above it.
+    const getOffset = (id) => Number(state.nodes.find((item) => item.id === id)?.dy) || 0;
     const getKids = (id) => {
       const node = id === ROOT_ID ? null : state.nodes.find((item) => item.id === id);
       return node?.collapsed ? [] : (children.get(id) || []).map((child) => child.id);
@@ -948,12 +972,15 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       rootId: ROOT_ID,
       getChildren: getKids,
       getSize,
+      getOffset,
       isLeft: (id) => state.nodes.find((node) => node.id === id)?.side === "left"
     });
     const boxes = new Map(tree.boxes);
+    const offsets = new Map(tree.offsets);
     const allLinks = [...tree.links];
     for (const node of floating) {
-      const sub = layoutMindMap({ rootId: node.id, getChildren: getKids, getSize, padding: 0 });
+      const sub = layoutMindMap({ rootId: node.id, getChildren: getKids, getSize, getOffset, padding: 0 });
+      for (const [id, offset] of sub.offsets) offsets.set(id, offset);
       const own = sub.boxes.get(node.id);
       const dx = (Number(node.x) || 0) - own.x;
       const dy = (Number(node.y) || 0) - own.y;
@@ -994,7 +1021,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     }));
     stage.style.width = `${width}px`;
     stage.style.height = `${height}px`;
-    state.layout = { boxes, width, height };
+    state.layout = { boxes, offsets, width, height };
     // Centered once, after the paper's cards have loaded.
     if (!state.centered && state.loaded && canvas.clientHeight) {
       const rootBox = boxes.get(ROOT_ID);
@@ -1360,6 +1387,13 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       return box && box.y + box.height / 2 < point.y;
     });
     const anchor = above.at(-1) || null;
+    if (firstLevel && side === (primary.side === "left" ? "left" : "right")) {
+      // Still between the same cards on its own side: not a reorder, so the
+      // drop only changes the gap above the card (see shiftCards).
+      const ownSide = getChildren(state.nodes, ROOT_ID).filter((node) => (node.side === "left" ? "left" : "right") === side);
+      const before = ownSide.slice(0, ownSide.findIndex((node) => node.id === primary.id)).filter((node) => !dragIds.includes(node.id)).at(-1) || null;
+      if ((before?.id || null) === (anchor?.id || null)) return null;
+    }
     const all = getChildren(state.nodes, ROOT_ID).filter((node) => !dragIds.includes(node.id));
     const index = anchor ? all.findIndex((node) => node.id === anchor.id) + 1 : (sideCards[0] ? all.findIndex((node) => node.id === sideCards[0].id) : all.length);
     return { parentId: ROOT_ID, index, side, element: rootElement, zone: "child" };
@@ -1457,12 +1491,35 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       ],
       // Style, for cards typed by hand.
       node.annotationId ? [] : [
-        { icon: node.theme === "dark" ? "sun" : "moon", label: node.theme === "dark" ? "Light background" : "Dark background", run: () => updateNode(nodeId, { theme: node.theme === "dark" ? "light" : "dark" }) },
+        { icon: node.theme === "dark" ? "sun" : "moon", label: node.theme === "dark" ? "Light background" : "Dark background", run: () => updateNode(nodeId, node.theme === "dark" ? { theme: "light" } : { theme: "dark", tint: "" }) },
         { icon: node.handwritten ? "type" : "pen-line", label: node.handwritten ? "Regular font" : "Handwritten font", run: () => updateNode(nodeId, { handwritten: !node.handwritten }) }
       ],
-      [node.annotationId ? { icon: "external-link", label: "Go to PDF", run: () => jumpTo(nodeId) } : null]
+      [
+        Number(node.dy) ? { icon: "rotate-ccw-clock", label: "Reset spacing", run: () => updateNode(nodeId, { dy: 0 }) } : null,
+        node.annotationId ? { icon: "external-link", label: "Go to PDF", run: () => jumpTo(nodeId) } : null
+      ]
     ].map((group) => group.filter(Boolean)).filter((group) => group.length);
-    const elements = [];
+    // First, the card's color: the default white, or a light tint.
+    const swatches = el("div", "mindmap-context-swatches");
+    swatches.setAttribute("role", "group");
+    swatches.setAttribute("aria-label", "Card color");
+    for (const tint of ["", ...CARD_TINTS]) {
+      const swatch = el("button", "mindmap-context-swatch");
+      swatch.type = "button";
+      swatch.dataset.tint = tint || "default";
+      swatch.title = tint ? `${tint[0].toUpperCase()}${tint.slice(1)} background` : "Default";
+      swatch.setAttribute("aria-label", swatch.title);
+      const active = (node.tint || "") === tint && node.theme !== "dark";
+      swatch.classList.toggle("active", active);
+      swatch.setAttribute("aria-pressed", String(active));
+      swatch.addEventListener("click", () => {
+        hideContextMenu();
+        // A tint replaces the dark background of a typed card.
+        updateNode(nodeId, { tint, ...(node.theme === "dark" ? { theme: "light" } : {}) });
+      });
+      swatches.append(swatch);
+    }
+    const elements = [swatches, el("div", "mindmap-context-separator")];
     groups.forEach((group, index) => {
       if (index) elements.push(el("div", "mindmap-context-separator"));
       for (const item of group) {
@@ -1619,7 +1676,14 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
             // A floating card moves where it was dropped; a card in the tree
             // stays in it (select its link and delete it to disconnect).
             const allFloating = dragIds.every((id) => isFloating(state.nodes.find((node) => node.id === id)));
-            if (!allFloating) return settle();
+            if (!allFloating) {
+              // Up or down in its column, a card from the tree keeps the
+              // spacing it was dragged to.
+              const shift = (lastPointer.y - start.y - panShift.y) / state.zoom;
+              if (Math.abs(shift) < 2) return settle();
+              shiftCards(dragIds, shift);
+              return;
+            }
             const grab = toMapPoint(start.x, start.y);
             const box = state.layout?.boxes.get(nodeId);
             floatCards(dragIds, target.x - (box ? grab.x - box.x : 0), target.y - (box ? grab.y - box.y : 0));

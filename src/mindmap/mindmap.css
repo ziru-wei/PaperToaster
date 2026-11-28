@@ -144,7 +144,7 @@
   border-left: 3px solid var(--card-color, rgba(82, 82, 82, 0.25));
   /* Square on the left, where the color bar runs; slightly round on the right. */
   border-radius: 0 3px 3px 0;
-  padding: 4px 7px;
+  padding: 2px 5px;
   background: #fff;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   cursor: default;
@@ -157,6 +157,27 @@
 /* Cards from a red underline. */
 .mindmap-card[data-color="red"] { --card-color: var(--mm-red); }
 
+/* Light backgrounds picked from the right-click menu (any card). */
+.mindmap-card[data-tint],
+.mindmap-context-swatch {
+  --tint: #fff;
+}
+.mindmap-card[data-tint="yellow"],
+.mindmap-context-swatch[data-tint="yellow"] { --tint: #fff7d1; }
+.mindmap-card[data-tint="green"],
+.mindmap-context-swatch[data-tint="green"] { --tint: #e3f6e1; }
+.mindmap-card[data-tint="blue"],
+.mindmap-context-swatch[data-tint="blue"] { --tint: #e0eefc; }
+.mindmap-card[data-tint="pink"],
+.mindmap-context-swatch[data-tint="pink"] { --tint: #fde4ec; }
+.mindmap-card[data-tint="purple"],
+.mindmap-context-swatch[data-tint="purple"] { --tint: #ece5fb; }
+.mindmap-card[data-tint="gray"],
+.mindmap-context-swatch[data-tint="gray"] { --tint: #efefef; }
+.mindmap-card[data-tint] {
+  background: var(--tint);
+}
+
 /* A card floating on its own, outside the paper's tree. */
 .mindmap-card.floating {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
@@ -166,7 +187,7 @@
   max-width: 200px;
   border: 0;
   border-radius: 4px;
-  padding: 6px 9px;
+  padding: 4px 7px;
   color: #fff;
   background: #4a4a4a;
   font-weight: 500;
@@ -228,22 +249,6 @@
   padding: 14px 8px;
   color: #a3a3a3;
   text-align: center;
-}
-
-.mindmap-card-jump {
-  display: block;
-  margin: 3px 0 0 auto;
-  border: 0;
-  padding: 0;
-  color: #a3a3a3;
-  background: transparent;
-  font: inherit;
-  font-size: 10px;
-  cursor: pointer;
-}
-
-.mindmap-card-jump:hover {
-  color: #2f6fb0;
 }
 
 .mindmap-collapse {
@@ -554,8 +559,8 @@ section.kanban-column.drop-after {
 
 /* A card title, like a MarginNote card header. */
 .mindmap-card-header {
-  margin: -4px -7px 4px;
-  padding: 3px 7px;
+  margin: -2px -5px 2px;
+  padding: 2px 5px;
   border-bottom: 1px solid rgba(82, 82, 82, 0.08);
   color: #262626;
   background: color-mix(in srgb, var(--card-color, #d4d4d4) 22%, #fff);
@@ -908,4 +913,40 @@ section.kanban-column.drop-after {
 
 .mindmap-panel .mindmap-sections-notice[hidden] {
   display: none;
+}
+
+/* The color row at the top of a card's right-click menu. */
+.mindmap-context-swatches {
+  display: flex;
+  gap: 5px;
+  padding: 4px 8px 5px;
+}
+
+.mindmap-panel .mindmap-context-swatch {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  border: 1px solid rgba(82, 82, 82, 0.28);
+  border-radius: 50%;
+  padding: 0;
+  background: var(--tint);
+  cursor: pointer;
+}
+
+.mindmap-panel .mindmap-context-swatch:hover {
+  border-color: rgba(82, 82, 82, 0.6);
+}
+
+.mindmap-panel .mindmap-context-swatch.active {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #2f6fb0;
+}
+
+/* Room for the collapse button, which overlaps the card's outer edge. */
+.mindmap-card:has(> .mindmap-collapse) {
+  padding-right: 9px;
+}
+
+.mindmap-card.left-side:has(> .mindmap-collapse) {
+  padding-right: 5px;
+  padding-left: 9px;
 }
