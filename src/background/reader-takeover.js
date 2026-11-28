@@ -23,7 +23,8 @@ const SIDE_PANEL_PATH = "src/sidepanel/sidepanel.html";
 function createTakeoverRules() {
   const substitution = `${chrome.runtime.getURL(READER_PATH)}?src=\\0`;
   const shared = {
-    resourceTypes: ["main_frame", "sub_frame"],
+    // "object" covers PDFs a page shows with <embed> or <object>.
+    resourceTypes: ["main_frame", "sub_frame", "object"],
     requestMethods: ["get"],
     // A download the site asked for stays a download.
     excludedResponseHeaders: [{ header: "content-disposition", values: ["attachment*"] }]
@@ -77,6 +78,10 @@ async function writeSession(key, value) {
   await chrome.storage.session?.set({ [key]: value }).catch(() => {});
 }
 
+function escapeRegex(text) {
+  return String(text).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+}
+
 function stripHash(url) {
   return String(url || "").split("#")[0];
 }
@@ -88,15 +93,25 @@ async function openInBrowserViewer(tabId, url) {
   const bypass = await readSession(BYPASS_KEY);
   bypass[tabId] = stripHash(url);
   await writeSession(BYPASS_KEY, bypass);
+  const rule = (condition) => ({
+    id: BYPASS_RULE_BASE + tabId,
+    priority: 10,
+    action: { type: "allow" },
+    condition: { tabIds: [tabId], resourceTypes: ["main_frame", "sub_frame", "object"], ...condition }
+  });
+  // Only this one PDF skips the Reader. A tab-wide rule would also let the
+  // next PDF opened in this tab fall through to the browser's viewer.
+  const exact = { regexFilter: `^${escapeRegex(stripHash(url))}(#.*)?$` };
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: [BYPASS_RULE_BASE + tabId],
-    addRules: [{
-      id: BYPASS_RULE_BASE + tabId,
-      priority: 10,
-      action: { type: "allow" },
-      condition: { tabIds: [tabId], resourceTypes: ["main_frame", "sub_frame"] }
-    }]
-  }).catch(() => {});
+    addRules: [rule(exact)]
+  }).catch(() =>
+    // A very long address can be too big for a rule; fall back to the whole tab.
+    chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [BYPASS_RULE_BASE + tabId],
+      addRules: [rule({})]
+    }).catch(() => {})
+  );
   await chrome.tabs.update(tabId, { url });
 }
 
