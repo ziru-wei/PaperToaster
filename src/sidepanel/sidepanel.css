@@ -544,12 +544,12 @@ body.comparison-empty-mode header {
   min-height: 24px;
   align-items: center;
   gap: 4px;
-  border: 1px solid rgba(180, 35, 24, 0.22);
+  border: 1px solid #171717;
   border-radius: 999px;
   padding: 0 9px;
-  color: #9b2c22;
-  background: var(--glass-button-light-surface);
-  box-shadow: var(--glass-button-shadow);
+  color: #ffffff;
+  background: #171717;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
   cursor: pointer;
   font-family: inherit;
   font-size: 10px;
@@ -563,14 +563,14 @@ body.comparison-empty-mode header {
 
 .agent-connection-copy:hover,
 .agent-connection-copy.copied {
-  color: #7a1f17;
-  border-color: rgba(180, 35, 24, 0.36);
-  background: var(--glass-button-light-surface-hover);
-  box-shadow: var(--glass-button-shadow-hover);
+  color: #ffffff;
+  border-color: #000000;
+  background: #000000;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
 }
 
 .agent-connection-copy:focus-visible {
-  outline: 2px solid rgba(180, 35, 24, 0.22);
+  outline: 2px solid rgba(23, 23, 23, 0.28);
   outline-offset: 2px;
 }
 
@@ -3917,6 +3917,9 @@ body.comparative-mode .conversation-thread:not(.comparison-empty-thread) {
 /* Comparative reading: whether the agent reads each paper's abstract or all of it. */
 .comparison-read-mode {
   display: none;
+  box-sizing: border-box;
+  width: var(--composer-width);
+  align-self: center;
   align-items: center;
   gap: 2px;
   margin: 0 0 6px;
