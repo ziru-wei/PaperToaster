@@ -1,29 +1,57 @@
 // Places a mind map's cards: the root on the left, each card's children in a
 // column to its right, every card centered on the block its children take up.
 // Pure geometry, so it runs the same in the panel and in tests.
+//
+// getOffset(id) (optional) is extra vertical room a card was dragged to have
+// above it, in map pixels. It moves the card, its subtree and the siblings
+// below it, but not its parent, so a dragged gap stays where it was dropped.
+// A card below a sibling can close the gap down to touching it (-vGap), never
+// overlap it; the first card of a column can move either way.
 
-export function layoutMindMap({ rootId, getChildren, getSize, hGap = 52, vGap = 10, padding = 16 }) {
-  const heights = new Map();
+export function layoutMindMap({ rootId, getChildren, getSize, getOffset = () => 0, hGap = 52, vGap = 10, padding = 16 }) {
+  // Each subtree's reach above and below its card's center, and where each
+  // child's center sits relative to its parent's center.
+  const extents = new Map();
+  const childCenters = new Map();
+  const offsets = new Map();
   const measure = (id) => {
-    const children = getChildren(id);
     const own = getSize(id).height;
-    const block = children.reduce((sum, child) => sum + measure(child), 0) + vGap * Math.max(0, children.length - 1);
-    const height = Math.max(own, block);
-    heights.set(id, { height, block });
-    return height;
+    const children = getChildren(id);
+    let top = -own / 2;
+    let bottom = own / 2;
+    if (children.length) {
+      const childExtents = children.map((child) => measure(child));
+      const base = childExtents.reduce((sum, extent) => sum + extent.bottom - extent.top, 0) + vGap * (children.length - 1);
+      let cursor = 0;
+      const centers = [];
+      children.forEach((child, index) => {
+        const raw = Number(getOffset(child)) || 0;
+        const offset = index ? Math.max(-vGap, raw) : raw;
+        offsets.set(child, offset);
+        cursor += (index ? vGap : 0) + offset;
+        const center = cursor - childExtents[index].top - base / 2;
+        centers.push(center);
+        top = Math.min(top, center + childExtents[index].top);
+        bottom = Math.max(bottom, center + childExtents[index].bottom);
+        cursor += childExtents[index].bottom - childExtents[index].top;
+      });
+      childCenters.set(id, centers);
+    }
+    const extent = { top, bottom };
+    extents.set(id, extent);
+    return extent;
   };
   measure(rootId);
 
   const boxes = new Map();
   const links = [];
-  const place = (id, x, top) => {
+  const place = (id, x, centerY) => {
     const size = getSize(id);
-    const { height, block } = heights.get(id);
-    const box = { x, y: top + (height - size.height) / 2, width: size.width, height: size.height };
+    const box = { x, y: centerY - size.height / 2, width: size.width, height: size.height };
     boxes.set(id, box);
-    let childTop = top + (height - block) / 2;
-    for (const child of getChildren(id)) {
-      place(child, x + size.width + hGap, childTop);
+    const centers = childCenters.get(id) || [];
+    getChildren(id).forEach((child, index) => {
+      place(child, x + size.width + hGap, centerY + centers[index]);
       const childBox = boxes.get(child);
       links.push({
         from: id,
@@ -33,10 +61,9 @@ export function layoutMindMap({ rootId, getChildren, getSize, hGap = 52, vGap = 
         x2: childBox.x,
         y2: childBox.y + childBox.height / 2
       });
-      childTop += heights.get(child).height + vGap;
-    }
+    });
   };
-  place(rootId, padding, padding);
+  place(rootId, padding, padding - extents.get(rootId).top);
 
   let width = 0;
   let height = 0;
@@ -44,7 +71,7 @@ export function layoutMindMap({ rootId, getChildren, getSize, hGap = 52, vGap = 
     width = Math.max(width, box.x + box.width);
     height = Math.max(height, box.y + box.height);
   }
-  return { boxes, links, width: width + padding, height: height + padding };
+  return { boxes, links, offsets, width: width + padding, height: height + padding };
 }
 
 // The paper's tree on both sides of its title: first-level cards marked
@@ -52,12 +79,13 @@ export function layoutMindMap({ rootId, getChildren, getSize, hGap = 52, vGap = 
 // one-sided map and centered on the root; the left side is mirrored, so its
 // cards may sit at negative x. Links on the left run from a parent's left edge
 // to a child's right edge (x2 < x1).
-export function layoutTwoSidedMindMap({ rootId, getChildren, getSize, isLeft, hGap, vGap, padding = 16 }) {
+export function layoutTwoSidedMindMap({ rootId, getChildren, getSize, getOffset, isLeft, hGap, vGap, padding = 16 }) {
   const firstLevel = getChildren(rootId);
   const sideOf = (left) => layoutMindMap({
     rootId,
     getChildren: (id) => (id === rootId ? firstLevel.filter((child) => Boolean(isLeft(child)) === left) : getChildren(id)),
     getSize,
+    ...(getOffset === undefined ? {} : { getOffset }),
     ...(hGap === undefined ? {} : { hGap }),
     ...(vGap === undefined ? {} : { vGap }),
     padding
@@ -91,5 +119,6 @@ export function layoutTwoSidedMindMap({ rootId, getChildren, getSize, isLeft, hG
     width = Math.max(width, box.x + box.width);
     height = Math.max(height, box.y + box.height);
   }
-  return { boxes, links, minX, minY, width: width + padding, height: height + padding };
+  const offsets = new Map([...right.offsets, ...left.offsets]);
+  return { boxes, links, offsets, minX, minY, width: width + padding, height: height + padding };
 }
