@@ -21,6 +21,7 @@ import {
   MAX_PINNED_VIEWS,
   SAVED_VIEWS_STORAGE_KEY,
   canPinView,
+  changeViewType,
   countPinnedViews,
   createDefaultSavedViews,
   createViewId,
@@ -1624,9 +1625,24 @@ const viewActions = {
     persistSavedViews();
     renderViewButton();
   },
+  changeType: (viewId, type) => changeSavedViewType(viewId, type),
   // Renaming from a segment's right-click opens the views menu with that name ready to edit.
   startRename: (viewId) => openSavedViewsMenu(viewId)
 };
+
+// Switches a view between Board, List and Gallery; it reopens in the new layout.
+function changeSavedViewType(viewId, type) {
+  const next = changeViewType(state.savedViews, viewId, type);
+  if (next === state.savedViews) return;
+  state.savedViews = next.map((view) => view.id === viewId ? normalizeSavedView(view) : view);
+  persistSavedViews();
+  if (viewId === state.activeViewId) {
+    applyActiveView();
+    renderAfterViewChange();
+    return;
+  }
+  renderViewButton();
+}
 
 function openSavedViewsMenu(renameViewId = "") {
   if (viewsMenu?.isOpen()) viewsMenu.close();

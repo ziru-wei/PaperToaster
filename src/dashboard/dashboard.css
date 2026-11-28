@@ -1981,6 +1981,52 @@ body.pdf-drop-active::after {
   -webkit-mask-image: url("../assets/icons/star-outline.svg");
 }
 
+/* A label column's name being edited after a double-click. */
+.paper-list-header-rename {
+  min-width: 0;
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  border: 1px solid rgba(82, 82, 82, 0.28);
+  border-radius: 4px;
+  padding: 1px 4px;
+  color: #262626;
+  background: #fff;
+  font: inherit;
+  outline: none;
+}
+
+.paper-list-map-heading {
+  width: 12px;
+  height: 12px;
+  margin: 0 auto;
+  color: #a8a8a8;
+  mask-image: url("../assets/icons/mind-map.svg");
+  -webkit-mask-image: url("../assets/icons/mind-map.svg");
+}
+
+.paper-list-cell-isMap {
+  justify-content: center;
+  padding: 0;
+}
+
+/* Like the star: a faint outline without a map, dark and filled with one. */
+.paper-map-indicator {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  color: #d4d4d4;
+  background: currentColor;
+  mask: url("../assets/icons/mind-map.svg") center / contain no-repeat;
+  -webkit-mask: url("../assets/icons/mind-map.svg") center / contain no-repeat;
+}
+
+.paper-map-indicator.has-map {
+  color: #262626;
+  mask-image: url("../assets/icons/mind-map-filled.svg");
+  -webkit-mask-image: url("../assets/icons/mind-map-filled.svg");
+}
+
 .paper-list-resize-handle {
   position: absolute;
   top: 0;
@@ -2418,6 +2464,21 @@ body.paper-list-resizing {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 1px rgba(82, 82, 82, 0.12);
 }
 
+/* A segment being renamed after a double-click. */
+.paper-view-switch-option.renaming {
+  cursor: text;
+}
+
+.paper-view-switch-rename {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  outline: none;
+}
+
 .paper-view-switch-more {
   display: inline-flex;
   width: 22px;
@@ -2621,6 +2682,23 @@ body.paper-list-resizing {
 
 .views-actions-menu {
   min-width: 150px;
+}
+
+.views-layout-section {
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(82, 82, 82, 0.08);
+  padding-bottom: 4px;
+}
+
+.views-layout-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.views-layout-option .paper-view-icon {
+  width: 13px;
+  height: 13px;
 }
 
 /* ---- Filters ---- */

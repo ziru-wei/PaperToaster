@@ -64,10 +64,61 @@ export function normalizeSavedViews(value, normalizeView = (view) => view) {
       pinned: isPinned,
       settings: item.settings && typeof item.settings === "object" ? item.settings : {},
       properties: Array.isArray(item.properties) ? item.properties : [],
-      filters: item.filters && typeof item.filters === "object" ? item.filters : createEmptyFilters()
+      filters: item.filters && typeof item.filters === "object" ? item.filters : createEmptyFilters(),
+      layouts: normalizeViewLayouts(item.layouts, type)
     }));
   }
   return { views };
+}
+
+// What a view remembers of the layouts it has left, so switching back
+// restores them: that layout's properties and the board's "organized by".
+function normalizeViewLayouts(value, activeType) {
+  const layouts = {};
+  for (const type of Object.values(PAPER_VIEW)) {
+    const layout = value?.[type];
+    if (type === activeType || !layout || typeof layout !== "object") continue;
+    layouts[type] = {
+      ...(Array.isArray(layout.properties) ? { properties: layout.properties } : {}),
+      ...(typeof layout.organizeBy === "string" ? { organizeBy: layout.organizeBy } : {})
+    };
+  }
+  return layouts;
+}
+
+// A view whose name was made from its layout ("List", "List 2") follows a
+// change of layout; a name the user chose stays.
+function isGeneratedViewName(name, type) {
+  const base = getViewTypeLabel(type).toLowerCase();
+  const value = String(name || "").trim().toLowerCase();
+  return value === base || new RegExp(`^${base} \\d+$`).test(value);
+}
+
+// Changes a view's layout type, like Notion's "Layout" option. Sort, grouping
+// and filters carry over. The layout being left is remembered; the new one
+// gets back what it had, or the current properties the first time.
+export function changeViewType(views, viewId, type) {
+  const view = views.find((item) => item.id === viewId);
+  if (!view || view.type === type || !Object.values(PAPER_VIEW).includes(type)) return views;
+  const layouts = { ...(view.layouts || {}) };
+  layouts[view.type] = {
+    properties: view.properties,
+    ...(view.settings?.organizeBy ? { organizeBy: view.settings.organizeBy } : {})
+  };
+  const restored = layouts[type];
+  delete layouts[type];
+  let properties = restored?.properties || view.properties;
+  // A gallery is for covers: the first time a view becomes one, show them.
+  if (!restored?.properties && type === PAPER_VIEW.GALLERY) {
+    properties = properties.map((property) => property.id === "figure" ? { ...property, visible: true } : property);
+    if (!properties.some((property) => property.id === "figure")) properties = [...properties, { id: "figure", visible: true }];
+  }
+  const settings = { ...(view.settings || {}) };
+  delete settings.organizeBy;
+  if (restored?.organizeBy) settings.organizeBy = restored.organizeBy;
+  const others = views.filter((item) => item.id !== viewId);
+  const name = isGeneratedViewName(view.name, view.type) ? getNextViewName(others, type) : view.name;
+  return views.map((item) => item.id === viewId ? { ...view, name, type, properties, settings, layouts } : item);
 }
 
 // The first time views load, the three layouts become three pinned views

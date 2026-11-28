@@ -32,7 +32,8 @@ export const PAPER_PROPERTIES = [
   { id: "added", label: "Added", icon: "calendar-plus", width: 116, minWidth: 40, sortType: "number", options: ["iconOnly"] },
   { id: "openTab", label: "isOpen", icon: "app-window", width: 74, minWidth: 40, options: ["iconOnly"] },
   // Read-only: whether the paper has a mind map (at least one card).
-  { id: "isMap", label: "isMap", icon: "mind-map", width: 74, minWidth: 40, sortType: "number", options: ["iconOnly"] }
+  // Shown like the star: an icon heading and a dark map icon when there is a map.
+  { id: "isMap", label: "isMap", icon: "mind-map", width: 36, minWidth: 36, resizable: false, sortType: "number" }
 ];
 
 export const PAPER_FIGURE_ROW_HEIGHTS = [
