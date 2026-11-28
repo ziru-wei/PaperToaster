@@ -9,6 +9,7 @@
     "test:dashboard": "node --test scripts/test-dashboard-properties.js scripts/test-saved-views.js scripts/test-reader-mindmap.js scripts/test-section-map.js",
     "test:duplicates": "node --test scripts/test-duplicate-papers.js",
     "test:conversation": "node --test scripts/test-conversation-message-state.js",
+    "test:citations": "node --test scripts/test-citations.js",
     "build:liteparse": "mkdir -p vendor/liteparse && cp node_modules/@llamaindex/liteparse-wasm/pkg/liteparse_wasm.js vendor/liteparse/liteparse_wasm.js && cp node_modules/@llamaindex/liteparse-wasm/pkg/liteparse_wasm_bg.wasm vendor/liteparse/liteparse_wasm_bg.wasm",
     "build:markdown": "mkdir -p vendor/markdown-renderer/fonts && esbuild src/vendor/markdown-renderer-entry.js --bundle --format=esm --platform=browser --outfile=vendor/markdown-renderer/markdown-renderer.mjs && cp node_modules/katex/dist/katex.min.css vendor/markdown-renderer/katex.min.css && cp -R node_modules/katex/dist/fonts/. vendor/markdown-renderer/fonts/",
     "build:lexical": "mkdir -p vendor/lexical && esbuild src/vendor/lexical-note-editor-entry.js --bundle --format=esm --platform=browser --outfile=vendor/lexical/lexical-note-editor.mjs",
