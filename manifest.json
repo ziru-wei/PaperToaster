@@ -22,7 +22,8 @@
     "unlimitedStorage",
     "scripting",
     "sidePanel",
-    "declarativeNetRequestWithHostAccess"
+    "declarativeNetRequestWithHostAccess",
+    "system.display"
   ],
   "host_permissions": [
     "http://*/*",

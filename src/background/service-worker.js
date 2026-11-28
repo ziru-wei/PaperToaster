@@ -6,6 +6,7 @@ import { handleReaderMessage, registerReaderTakeover } from "./reader-takeover.j
 import {
   getSidePanelPopoutWindowId,
   popOutSidePanel,
+  switchSplitScreen,
   registerSidePanelPopout
 } from "./side-panel-popout.js";
 import { unwrapReaderUrl } from "../storage/document-key.js";
@@ -210,6 +211,9 @@ async function handleMessage(message, sender) {
 
     case MessageType.POP_OUT_SIDE_PANEL:
       return popOutSidePanel(sender);
+
+    case MessageType.SWITCH_SPLIT_SCREEN:
+      return switchSplitScreen(sender);
 
     default:
       throw new Error(`Unknown message type: ${message?.type}`);
