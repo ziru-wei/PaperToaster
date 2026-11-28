@@ -1,4 +1,5 @@
 import { flushPendingLocalAgentSessionDeletes, hasPendingLocalAgentSessionDeletion } from "./local-agent-session-client.js";
+import { flushPendingAgentDocumentDeletes } from "./local-agent-document-client.js";
 
 export async function generateLocalAgentText({
   endpoint,
@@ -99,6 +100,7 @@ export async function testLocalAgentConnection({ endpoint, authToken, localAgent
   const data = await readLocalAgentResponse(response);
   if (!response.ok) throw new Error(formatLocalAgentError(data, response));
   void flushPendingLocalAgentSessionDeletes().catch(() => {});
+  void flushPendingAgentDocumentDeletes().catch(() => {});
   return extractLocalAgentText(data);
 }
 
@@ -116,6 +118,7 @@ export async function listLocalAgentModels({ endpoint, authToken, signal }) {
     throw new Error(formatLocalAgentError(data, response));
   }
   void flushPendingLocalAgentSessionDeletes().catch(() => {});
+  void flushPendingAgentDocumentDeletes().catch(() => {});
   return (Array.isArray(data?.models) ? data.models : []).filter((model) => model?.id && model.profile === "codex");
 }
 

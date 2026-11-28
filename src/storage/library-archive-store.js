@@ -18,9 +18,8 @@ import {
   requestToPromise,
   transactionDone
 } from "./paper-database.js";
-import { getAiSettings } from "./ai-settings-store.js";
 import { getLocalPdfHashFromDocumentKey } from "./document-key.js";
-import { deleteAgentDocument } from "../ai/local-agent-document-client.js";
+import { queueAgentDocumentDeletions } from "../ai/local-agent-document-client.js";
 import { deleteLocalAgentSessions } from "../ai/local-agent-session-client.js";
 
 export const LIBRARY_ARCHIVE_SCHEMA = "pdf-ai-inspector.library-archive";
@@ -201,31 +200,22 @@ async function deleteAgentSessionsBestEffort(targets) {
   } catch (error) {
     failures = targets.map((target) => `${target.conversationKey}: ${error.message || String(error)}`);
   }
-  for (const failure of failures) console.warn("[Paper Toaster] Agent session cleanup pending:", failure);
+  if (failures.length) console.info(`[Paper Toaster] ${failures.length} Local Agent session deletion(s) queued for retry when the bridge is reachable.`);
   return failures;
 }
 
 async function deleteManagedDocumentsBestEffort(documentRefs) {
   if (!documentRefs.length) return [];
-  let settings;
   try {
-    settings = await getAiSettings();
+    const { pending, failures } = await queueAgentDocumentDeletions(documentRefs);
+    if (failures.length) console.warn("[Paper Toaster] Managed document cleanup failed (will retry):", failures);
+    else if (pending) console.info(`[Paper Toaster] Local Agent is offline; ${pending} managed document deletion(s) queued for retry.`);
+    return failures;
   } catch (error) {
-    const failure = `Could not read Local Agent settings: ${error.message || String(error)}`;
+    const failure = `Could not queue managed document cleanup: ${error.message || String(error)}`;
     console.warn("[Paper Toaster] Managed document cleanup failed:", failure);
     return [failure];
   }
-  const results = await Promise.allSettled(documentRefs.map((documentRef) => deleteAgentDocument({
-    endpoint: settings.localEndpoint,
-    authToken: settings.localAuthToken,
-    documentRef,
-    signal: AbortSignal.timeout(5000)
-  })));
-  const failures = results.flatMap((result, index) => result.status === "rejected"
-    ? [`${documentRefs[index]}: ${result.reason?.message || String(result.reason)}`]
-    : []);
-  if (failures.length) console.warn("[Paper Toaster] Managed document cleanup failed:", failures);
-  return failures;
 }
 
 export async function importLibraryArchive(archive, options = {}) {

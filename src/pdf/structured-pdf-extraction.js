@@ -13,6 +13,7 @@ if (globalThis.chrome?.runtime?.getURL) {
 export async function extractStructuredPdf(bytes, options = {}) {
   const source = toUint8Array(bytes);
   const loadingTask = pdfjsLib.getDocument({
+    verbosity: pdfjsLib.VerbosityLevel.ERRORS,
     data: source.slice(),
     useWorkerFetch: false,
     isEvalSupported: false,

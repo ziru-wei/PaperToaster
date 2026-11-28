@@ -181,6 +181,7 @@ async function start() {
   state.pdfBlob = new Blob([loaded.bytes.slice(0)], { type: "application/pdf" });
   try {
     state.pdf = await pdfjsLib.getDocument({
+      verbosity: pdfjsLib.VerbosityLevel.ERRORS,
       data: new Uint8Array(loaded.bytes),
       cMapUrl: `${VENDOR}cmaps/`,
       cMapPacked: true,

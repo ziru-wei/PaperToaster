@@ -199,9 +199,11 @@ export function createDashboardBulkActions({
 
     const result = await deleteLibraryRecords(selection);
     await afterDelete(selection);
-    const cleanupFailureCount = result.managedDocumentCleanupFailures.length + (result.agentSessionCleanupFailures?.length || 0);
+    // Cleanups that only wait for the Local Agent bridge are queued and retried
+    // automatically, so only report ones that actually failed.
+    const cleanupFailureCount = result.managedDocumentCleanupFailures.length;
     if (cleanupFailureCount) {
-      elements.summary.textContent = `Records deleted, but ${cleanupFailureCount} local Agent cleanup(s) are pending or failed. Check the console.`;
+      elements.summary.textContent = `Records deleted, but ${cleanupFailureCount} local Agent cleanup(s) failed and will be retried. Check the console.`;
     }
   }
 

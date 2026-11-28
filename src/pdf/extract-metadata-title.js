@@ -14,6 +14,7 @@ export async function extractPdfMetadataTitleFromBytes(bytes, options = {}) {
     }
 
     loadingTask = pdfjsLib.getDocument({
+      verbosity: pdfjsLib.VerbosityLevel.ERRORS,
       data: bytes.slice(0),
       useWorkerFetch: false,
       isEvalSupported: false,
