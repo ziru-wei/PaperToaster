@@ -1,3 +1,4 @@
+import { requestSidePanelPopOut } from "../shared/side-panel-window.js";
 import {
   deleteLibraryPaperGroup,
   getLibraryPaperSummary,
@@ -245,6 +246,13 @@ initializeFigurePreview();
 elements.search.addEventListener("input", () => {
   state.query = elements.search.value;
   refreshRecords();
+});
+
+// The side panel moves to a window of its own (e.g. on a second screen) and keeps following this one.
+document.querySelector("#popOutSidePanel")?.addEventListener("click", () => {
+  requestSidePanelPopOut().catch((error) => {
+    elements.summary.textContent = `Could not open the side panel window: ${error.message || String(error)}`;
+  });
 });
 
 // Settings open the extension's Options page.

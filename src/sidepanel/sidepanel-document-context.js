@@ -1,4 +1,5 @@
 import { MessageType } from "../shared/messages.js";
+import { getLinkedBrowserWindow, isPoppedOutSidePanel } from "../shared/side-panel-window.js";
 import { normalizeOpenableUrl, openPaperUrlInExistingTab } from "../browser/open-paper-tab.js";
 import {
   canDownloadParserArtifacts,
@@ -64,6 +65,10 @@ export function createSidePanelDocumentContext({
     window.setInterval(refreshSelection, 1500);
     chrome.tabs.onActivated.addListener(handleTabActivated);
     chrome.tabs.onUpdated.addListener(handleTabUpdated);
+    if (isPoppedOutSidePanel()) {
+      // In its own window the panel follows whichever browser window was used last.
+      chrome.windows.onFocusChanged.addListener(handleWindowFocusChanged);
+    }
     chrome.storage.onChanged.addListener(handleParsingSettingsChanged);
     // A Reader that finished loading (also one inside a page's frame) is a paper to show.
     chrome.runtime.onMessage.addListener((message, sender) => {
@@ -147,8 +152,31 @@ export function createSidePanelDocumentContext({
     if (preservingExternalNavigation || activeInfo?.tabId === preservedViewTabId) {
       return;
     }
+    if (
+      isPoppedOutSidePanel() &&
+      Number.isInteger(activeTab?.windowId) &&
+      activeInfo?.windowId !== activeTab.windowId
+    ) {
+      // Another window's tab; focusing that window brings it in.
+      return;
+    }
     preservedViewTabId = null;
     scheduleRefreshState();
+  }
+
+  async function handleWindowFocusChanged(windowId) {
+    if (
+      preservingExternalNavigation ||
+      windowId === chrome.windows.WINDOW_ID_NONE ||
+      windowId === activeTab?.windowId
+    ) {
+      return;
+    }
+    const focusedWindow = await chrome.windows.get(windowId).catch(() => null);
+    if (focusedWindow?.type === "normal") {
+      preservedViewTabId = null;
+      scheduleRefreshState();
+    }
   }
 
   function handleTabUpdated(tabId, changeInfo) {
@@ -642,7 +670,7 @@ async function sendMessage(message) {
 }
 
 async function getActiveTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = await queryActiveTab();
   if (!tab?.id || !tab.url) {
     throw new Error("No active browser tab found.");
   }
@@ -655,10 +683,20 @@ async function getActiveTab() {
   }).catch(() => null);
   return {
     id: tab.id,
+    windowId: tab.windowId,
     title: tab.title || "",
     url: reader?.sourceUrl || tab.url,
     rawUrl: tab.url
   };
+}
+
+async function queryActiveTab() {
+  if (isPoppedOutSidePanel()) {
+    const linkedWindow = await getLinkedBrowserWindow({ populate: true });
+    return linkedWindow?.tabs?.find((tab) => tab.active) || null;
+  }
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab;
 }
 
 function getSelectedParserId() {

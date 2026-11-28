@@ -2982,6 +2982,14 @@ body.paper-list-resizing {
   background: rgba(255, 255, 255, 0.35);
 }
 
+.dashboard-popout-icon {
+  width: 17px;
+  height: 17px;
+  background: currentColor;
+  mask: url("../assets/icons/picture-in-picture.svg") center / contain no-repeat;
+  -webkit-mask: url("../assets/icons/picture-in-picture.svg") center / contain no-repeat;
+}
+
 .dashboard-settings-icon {
   width: 17px;
   height: 17px;

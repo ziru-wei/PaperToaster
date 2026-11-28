@@ -1,5 +1,6 @@
 import { MessageType } from "../shared/messages.js";
 import { openExtensionPageInExistingTab, openPaperUrlInExistingTab } from "../browser/open-paper-tab.js";
+import { isPoppedOutSidePanel } from "../shared/side-panel-window.js";
 import {
   COMPARATIVE_PROMPT_PRESETS_KEY,
   PROMPT_PRESETS_KEY
@@ -436,6 +437,15 @@ elements.savedQaCollapseToggle.addEventListener("click", () => {
 });
 elements.conversationThread.addEventListener("saved-qa-unit-collapse-change", syncSavedQuestionAnswerMode);
 notebookThread.addEventListener("saved-qa-unit-collapse-change", syncSavedQuestionAnswerMode);
+
+// Popped out into its own window: the docked panels step aside for it.
+const isPoppedOut = isPoppedOutSidePanel();
+document.documentElement.classList.toggle("is-popped-out", isPoppedOut);
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === MessageType.SIDE_PANEL_POPPED_OUT && !isPoppedOut) {
+    window.close();
+  }
+});
 
 chrome.runtime.onMessage.addListener((message) => {
   void mindMap.handleMessage(message);
