@@ -157,25 +157,9 @@
 /* Cards from a red underline. */
 .mindmap-card[data-color="red"] { --card-color: var(--mm-red); }
 
-/* Light backgrounds picked from the right-click menu (any card). */
-.mindmap-card[data-tint],
-.mindmap-context-swatch {
-  --tint: #fff;
-}
-.mindmap-card[data-tint="yellow"],
-.mindmap-context-swatch[data-tint="yellow"] { --tint: #fff7d1; }
-.mindmap-card[data-tint="green"],
-.mindmap-context-swatch[data-tint="green"] { --tint: #e3f6e1; }
-.mindmap-card[data-tint="blue"],
-.mindmap-context-swatch[data-tint="blue"] { --tint: #e0eefc; }
-.mindmap-card[data-tint="pink"],
-.mindmap-context-swatch[data-tint="pink"] { --tint: #fde4ec; }
-.mindmap-card[data-tint="purple"],
-.mindmap-context-swatch[data-tint="purple"] { --tint: #ece5fb; }
-.mindmap-card[data-tint="gray"],
-.mindmap-context-swatch[data-tint="gray"] { --tint: #efefef; }
-.mindmap-card[data-tint] {
-  background: var(--tint);
+/* Style "Light background": the card's own color, lightly, behind it. */
+.mindmap-card.tinted {
+  background: color-mix(in srgb, var(--card-color, #a3a3a3) 16%, #fff);
 }
 
 /* A card floating on its own, outside the paper's tree. */
@@ -929,8 +913,17 @@ section.kanban-column.drop-after {
   border: 1px solid rgba(82, 82, 82, 0.28);
   border-radius: 50%;
   padding: 0;
-  background: var(--tint);
+  background: var(--swatch, #fff);
   cursor: pointer;
+}
+
+.mindmap-context-swatch[data-color="yellow"] { --swatch: var(--mm-yellow); }
+.mindmap-context-swatch[data-color="green"] { --swatch: var(--mm-green); }
+.mindmap-context-swatch[data-color="cyan"] { --swatch: var(--mm-cyan); }
+.mindmap-context-swatch[data-color="gray"] { --swatch: var(--mm-gray); }
+/* No color: white with a slash. */
+.mindmap-context-swatch[data-color="none"] {
+  background: linear-gradient(135deg, transparent 45%, #c0c0c0 45%, #c0c0c0 55%, transparent 55%), #fff;
 }
 
 .mindmap-panel .mindmap-context-swatch:hover {
@@ -939,6 +932,42 @@ section.kanban-column.drop-after {
 
 .mindmap-panel .mindmap-context-swatch.active {
   box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #2f6fb0;
+}
+
+/* The two styles, each drawn as a little card in the current color. */
+.mindmap-context-styles {
+  display: flex;
+  gap: 5px;
+  padding: 2px 8px 5px;
+}
+
+.mindmap-context-styles[data-color="yellow"] { --card-color: var(--mm-yellow); }
+.mindmap-context-styles[data-color="green"] { --card-color: var(--mm-green); }
+.mindmap-context-styles[data-color="cyan"] { --card-color: var(--mm-cyan); }
+.mindmap-context-styles[data-color="gray"] { --card-color: var(--mm-gray); }
+.mindmap-context-styles[data-color="red"] { --card-color: var(--mm-red); }
+
+.mindmap-panel .mindmap-context-style {
+  flex: 1 1 0;
+  min-height: 0;
+  border: 1px solid rgba(82, 82, 82, 0.14);
+  border-left: 3px solid var(--card-color, rgba(82, 82, 82, 0.25));
+  border-radius: 0 3px 3px 0;
+  padding: 3px 6px;
+  color: #3f3f3f;
+  background: #fff;
+  font: inherit;
+  font-size: 10px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mindmap-panel .mindmap-context-style.tinted {
+  background: color-mix(in srgb, var(--card-color, #a3a3a3) 16%, #fff);
+}
+
+.mindmap-panel .mindmap-context-style.active {
+  box-shadow: 0 0 0 1.5px #2f6fb0;
 }
 
 /* Room for the collapse button, which overlaps the card's outer edge. */

@@ -41,8 +41,6 @@ import {
 } from "../storage/reader-notes-store.js";
 
 const ROOT_ID = "";
-// Light backgrounds a card can take from its right-click menu.
-const CARD_TINTS = ["yellow", "green", "blue", "pink", "purple", "gray"];
 // The layout's gap between cards in a column (layoutMindMap's vGap).
 const MAP_V_GAP = 10;
 const VIEW_KEY = "mindMapViewV2";
@@ -894,7 +892,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   function applyCardColor(element, node) {
     const annotation = state.annotations.get(node.annotationId);
-    element.dataset.color = annotation?.color || "none";
+    element.dataset.color = getCardColor(node);
     element.dataset.kind = annotation?.kind || "note";
   }
 
@@ -924,8 +922,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         card.classList.toggle("dark", node.theme === "dark");
         card.classList.toggle("handwritten", Boolean(node.handwritten));
       }
-      // A light tinted background, picked from the right-click menu.
-      if (CARD_TINTS.includes(node.tint)) card.dataset.tint = node.tint;
+      // Style from the right-click menu: a light background in the card's color.
+      card.classList.toggle("tinted", Boolean(node.tinted) && node.theme !== "dark");
       applyCardColor(card, node);
       card.append(createCardContent(node));
       const count = (children.get(node.id) || []).length;
@@ -1011,7 +1009,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       Object.assign(path.dataset, { from: link.from, to: link.to, x1: link.x1, y1: link.y1, x2: link.x2, y2: link.y2 });
       path.classList.add("mindmap-link");
       path.classList.toggle("selected", state.selectedLinkId === link.to);
-      path.dataset.color = state.annotations.get(node?.annotationId)?.color || "none";
+      path.dataset.color = node ? getCardColor(node) : "none";
       const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
       hit.setAttribute("d", d);
       hit.classList.add("mindmap-link-hit");
@@ -1459,6 +1457,36 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   contextMenu.setAttribute("role", "menu");
   root.append(contextMenu);
 
+  function isUnderline(node) {
+    return state.annotations.get(node?.annotationId)?.style === "underline";
+  }
+
+  // A card's color: its highlight's (an underline is red), or for a typed
+  // card the color picked for it.
+  function getCardColor(node) {
+    const annotation = state.annotations.get(node?.annotationId);
+    if (annotation) return annotation.style === "underline" ? "red" : annotation.color || "none";
+    return HIGHLIGHT_COLORS.includes(node?.color) ? node.color : "none";
+  }
+
+  // Recolors cards; a card from a highlight recolors the highlight itself,
+  // so the PDF changes with it. Underlines stay red.
+  async function setCardsColor(targets, color) {
+    const now = Date.now();
+    const putNodes = [];
+    const putAnnotations = [];
+    for (const node of targets) {
+      const annotation = state.annotations.get(node.annotationId);
+      if (annotation) {
+        if (annotation.style === "underline" || color === "none" || annotation.color === color) continue;
+        putAnnotations.push({ ...annotation, color, updatedAt: now });
+      } else if ((node.color || "none") !== color) {
+        putNodes.push({ ...node, color: color === "none" ? "" : color, updatedAt: now });
+      }
+    }
+    if (putNodes.length || putAnnotations.length) await commit({ putNodes, putAnnotations });
+  }
+
   function hideContextMenu() {
     contextMenu.hidden = true;
   }
@@ -1491,7 +1519,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       ],
       // Style, for cards typed by hand.
       node.annotationId ? [] : [
-        { icon: node.theme === "dark" ? "sun" : "moon", label: node.theme === "dark" ? "Light background" : "Dark background", run: () => updateNode(nodeId, node.theme === "dark" ? { theme: "light" } : { theme: "dark", tint: "" }) },
+        { icon: node.theme === "dark" ? "sun" : "moon", label: node.theme === "dark" ? "Light background" : "Dark background", run: () => updateNode(nodeId, node.theme === "dark" ? { theme: "light" } : { theme: "dark", tinted: false }) },
         { icon: node.handwritten ? "type" : "pen-line", label: node.handwritten ? "Regular font" : "Handwritten font", run: () => updateNode(nodeId, { handwritten: !node.handwritten }) }
       ],
       [
@@ -1499,31 +1527,54 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         node.annotationId ? { icon: "external-link", label: "Go to PDF", run: () => jumpTo(nodeId) } : null
       ]
     ].map((group) => group.filter(Boolean)).filter((group) => group.length);
-    // First, the card's color: the default white, or a light tint.
+    // First the card's color, which is its highlight's color (changing it
+    // recolors the highlight in the PDF), then its style: plain, or with a
+    // light background of that color. Both apply to every selected card.
+    const targets = (state.selected.has(nodeId) ? [...state.selected] : [nodeId])
+      .map((id) => state.nodes.find((item) => item.id === id)).filter(Boolean);
+    const currentColor = getCardColor(node);
     const swatches = el("div", "mindmap-context-swatches");
     swatches.setAttribute("role", "group");
     swatches.setAttribute("aria-label", "Card color");
-    for (const tint of ["", ...CARD_TINTS]) {
+    // An underline is always red; a typed card can also have no color.
+    const colorChoices = isUnderline(node) ? [] : [...(node.annotationId ? [] : ["none"]), ...HIGHLIGHT_COLORS];
+    for (const color of colorChoices) {
       const swatch = el("button", "mindmap-context-swatch");
       swatch.type = "button";
-      swatch.dataset.tint = tint || "default";
-      swatch.title = tint ? `${tint[0].toUpperCase()}${tint.slice(1)} background` : "Default";
+      swatch.dataset.color = color;
+      swatch.title = color === "none" ? "No color" : `${color[0].toUpperCase()}${color.slice(1)}`;
       swatch.setAttribute("aria-label", swatch.title);
-      const active = (node.tint || "") === tint && node.theme !== "dark";
+      const active = currentColor === color;
       swatch.classList.toggle("active", active);
       swatch.setAttribute("aria-pressed", String(active));
       swatch.addEventListener("click", () => {
         hideContextMenu();
-        // A tint replaces the dark background of a typed card.
-        const now = Date.now();
-        const ids = state.selected.has(nodeId) ? [...state.selected] : [nodeId];
-        const putNodes = ids.map((id) => state.nodes.find((item) => item.id === id)).filter(Boolean)
-          .map((item) => ({ ...item, tint, ...(item.theme === "dark" ? { theme: "light" } : {}), updatedAt: now }));
-        if (putNodes.length) commit({ putNodes });
+        setCardsColor(targets, color);
       });
       swatches.append(swatch);
     }
-    const elements = [swatches, el("div", "mindmap-context-separator")];
+    const styles = el("div", "mindmap-context-styles");
+    styles.setAttribute("role", "group");
+    styles.setAttribute("aria-label", "Card style");
+    styles.dataset.color = currentColor;
+    for (const [tinted, label] of [[false, "Default"], [true, "Light background"]]) {
+      const option = el("button", "mindmap-context-style");
+      option.type = "button";
+      option.classList.toggle("tinted", tinted);
+      const active = Boolean(node.tinted) === tinted && node.theme !== "dark";
+      option.classList.toggle("active", active);
+      option.setAttribute("aria-pressed", String(active));
+      option.textContent = label;
+      option.addEventListener("click", () => {
+        hideContextMenu();
+        const now = Date.now();
+        const putNodes = targets.map((item) => ({ ...item, tinted, ...(tinted && item.theme === "dark" ? { theme: "light" } : {}), updatedAt: now }));
+        if (putNodes.length) commit({ putNodes });
+      });
+      styles.append(option);
+    }
+    const menuHead = colorChoices.length ? [swatches, styles] : [styles];
+    const elements = [...menuHead, el("div", "mindmap-context-separator")];
     groups.forEach((group, index) => {
       if (index) elements.push(el("div", "mindmap-context-separator"));
       for (const item of group) {
