@@ -1,6 +1,10 @@
 import { flushPendingLocalAgentSessionDeletes } from "./local-agent-session-client.js";
+import { getAiSettings } from "../storage/ai-settings-store.js";
 
 const ensurePromises = new Map();
+const PENDING_DOCUMENT_PREFIX = "pendingLocalAgentDocumentDeletionV1:";
+const DOCUMENT_REF_PATTERN = /^sha256-[0-9a-f]{64}$/;
+let flushPromise = null;
 
 export async function createAgentDocumentRef(markdown) {
   const bytes = new TextEncoder().encode(String(markdown || ""));
@@ -29,6 +33,7 @@ export async function getAgentDocumentStatus({ endpoint, authToken, documentRef,
   });
   if (response.status === 204 || response.status === 404) {
     void flushPendingLocalAgentSessionDeletes().catch(() => {});
+    void flushPendingAgentDocumentDeletes().catch(() => {});
     return response.status === 204 ? "available" : "missing";
   }
   throw new Error(`Local agent document status failed: HTTP ${response.status} ${response.statusText}`.trim());
@@ -79,6 +84,76 @@ export async function deleteAgentDocument({ endpoint, authToken, documentRef, si
   if (response.status !== 204) {
     throw new Error(`Local agent document deletion failed: HTTP ${response.status} ${await readError(response)}`.trim());
   }
+}
+
+// Deleting a paper also removes its managed copy from the Local Agent bridge.
+// The bridge often isn't running (it's a local helper), so deletions are
+// queued in chrome.storage.local and retried whenever the bridge is next seen
+// online. Deleting a copy that turns out to still be needed is harmless:
+// ensureAgentDocument re-uploads it on the next ask.
+export async function queueAgentDocumentDeletions(documentRefs) {
+  const refs = [...new Set((documentRefs || []).map(String))].filter((ref) => DOCUMENT_REF_PATTERN.test(ref));
+  if (!refs.length) return { deleted: 0, pending: 0, failures: [] };
+  const requestedAt = Date.now();
+  await chrome.storage.local.set(Object.fromEntries(refs.map((ref) => [pendingKey(ref), { documentRef: ref, requestedAt }])));
+  return flushPendingAgentDocumentDeletes();
+}
+
+export function flushPendingAgentDocumentDeletes() {
+  if (!flushPromise) {
+    flushPromise = flushPendingAgentDocumentDeletesNow().finally(() => { flushPromise = null; });
+  }
+  return flushPromise;
+}
+
+async function flushPendingAgentDocumentDeletesNow() {
+  const entries = Object.entries(await chrome.storage.local.get(null))
+    .filter(([key]) => key.startsWith(PENDING_DOCUMENT_PREFIX));
+  if (!entries.length) return { deleted: 0, pending: 0, failures: [] };
+  const settings = await getAiSettings();
+  let deleted = 0;
+  let pending = 0;
+  const failures = [];
+  let offline = false;
+  for (const [key, entry] of entries) {
+    const documentRef = String(entry?.documentRef || "");
+    if (!DOCUMENT_REF_PATTERN.test(documentRef) || key !== pendingKey(documentRef)) {
+      await chrome.storage.local.remove(key);
+      continue;
+    }
+    if (offline) {
+      pending += 1;
+      continue;
+    }
+    try {
+      await deleteAgentDocument({
+        endpoint: settings.localEndpoint,
+        authToken: settings.localAuthToken,
+        documentRef,
+        signal: AbortSignal.timeout(5000)
+      });
+      await chrome.storage.local.remove(key);
+      deleted += 1;
+    } catch (error) {
+      pending += 1;
+      if (isBridgeUnreachable(error)) {
+        // The bridge isn't running; skip the rest instead of firing a
+        // failing request per document. They retry when it is back.
+        offline = true;
+      } else {
+        failures.push(`${documentRef}: ${error.message || String(error)}`);
+      }
+    }
+  }
+  return { deleted, pending, failures };
+}
+
+function isBridgeUnreachable(error) {
+  return error instanceof TypeError || error?.name === "TimeoutError" || error?.name === "AbortError";
+}
+
+function pendingKey(documentRef) {
+  return `${PENDING_DOCUMENT_PREFIX}${documentRef}`;
 }
 
 function createHeaders(authToken, includeContentType) {

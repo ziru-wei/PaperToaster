@@ -38,6 +38,7 @@ const IMAGE_QUALITY = 0.86;
  */
 export async function extractFirstFigureImage(bytes, { imageWidth = DEFAULT_IMAGE_WIDTH } = {}) {
   const loadingTask = pdfjsLib.getDocument({
+    verbosity: pdfjsLib.VerbosityLevel.ERRORS,
     data: toUint8Array(bytes).slice(),
     useWorkerFetch: false,
     isEvalSupported: false,

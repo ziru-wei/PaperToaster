@@ -108,7 +108,7 @@ async function findHeading(pdf, entry, cache) {
 // Resolves to { sections (each heading and child with `found`), start, end, startFallback }.
 export async function readPaperSections(documentKey) {
   const bytes = await loadPdfBytes(documentKey);
-  const loadingTask = pdfjsLib.getDocument({ data: bytes, useWorkerFetch: false, isEvalSupported: false, useSystemFonts: true });
+  const loadingTask = pdfjsLib.getDocument({ data: bytes, verbosity: pdfjsLib.VerbosityLevel.ERRORS, useWorkerFetch: false, isEvalSupported: false, useSystemFonts: true });
   const pdf = await loadingTask.promise;
   try {
     const outline = await readOutline(pdf, documentKey);
