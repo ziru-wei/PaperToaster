@@ -7,7 +7,7 @@
 import { attachInkWriting, createInkBar, createInkSurface } from "../ink/ink.js";
 import * as pdfjsLib from "../../vendor/pdfjs/pdf.mjs";
 import { MessageType } from "../shared/messages.js";
-import { requestSidePanelPopOut } from "../shared/side-panel-window.js";
+import { attachSplitScreenMenu } from "../components/split-screen-menu.js";
 import {
   getDocumentMemoryKey,
   getLocalPdfHashFromUrl,
@@ -367,12 +367,13 @@ async function renderOutline() {
   }));
 }
 
-$("outlineToggle").addEventListener("click", () => {
-  const open = elements.outlinePane.hidden;
+function setOutlineOpen(open) {
   elements.outlinePane.hidden = !open;
   document.body.classList.toggle("outline-open", open);
   $("outlineToggle").setAttribute("aria-expanded", String(open));
-});
+}
+
+$("outlineToggle").addEventListener("click", () => setOutlineOpen(elements.outlinePane.hidden));
 
 // ---------------------------------------------------------------- find
 
@@ -1426,8 +1427,68 @@ function openInBrowser() {
 }
 $("openNative").addEventListener("click", openInBrowser);
 // The side panel moves to a window of its own (e.g. on a second screen) and keeps following this tab.
-$("popOutSidePanel").addEventListener("click", () => {
-  requestSidePanelPopOut().catch((error) => console.error("[Paper Toaster] Could not pop out the side panel", error));
+// Split / Switch for the side panel's own window.
+attachSplitScreenMenu($("popOutSidePanel"), {
+  onError: (error) => console.error("[Paper Toaster] Split screen failed", error)
+});
+
+// ---------------------------------------------------------------- split-screen layout
+
+// When the side panel moves to its own window, the Reader left behind becomes a
+// reading view: no contents pane, two pages side by side at 110%, centered.
+// After "Switch" (the browser window takes the panel's place) it shows one page
+// at a time, fit to width.
+const SPLIT_LAYOUT_SCALE = 1.1;
+let pendingSplitLayout = "";
+
+function applySplitLayout(mode) {
+  if (!state.pdf || !pdfViewer.pagesCount) {
+    pendingSplitLayout = mode;
+    return;
+  }
+  pendingSplitLayout = "";
+  const page = pdfViewer.currentPageNumber;
+  // Only for this view; the two-page button's saved choice stays as it was.
+  if (mode === "switched") {
+    setSpread(false, { save: false });
+    pdfViewer.currentScaleValue = "page-width";
+  } else {
+    setOutlineOpen(false);
+    setSpread(true, { save: false });
+    pdfViewer.currentScale = SPLIT_LAYOUT_SCALE;
+  }
+  pdfViewer.currentPageNumber = page;
+  requestAnimationFrame(() => {
+    const container = elements.container;
+    container.scrollLeft = Math.max(0, (container.scrollWidth - container.clientWidth) / 2);
+  });
+}
+
+// The window is being resized at the same moment, so let its size settle first.
+function scheduleSplitLayout(mode) {
+  let lastWidth = -1;
+  let checks = 0;
+  const settle = () => {
+    const width = window.innerWidth;
+    if (width === lastWidth || checks >= 10) {
+      applySplitLayout(mode);
+      return;
+    }
+    lastWidth = width;
+    checks += 1;
+    window.setTimeout(settle, 120);
+  };
+  settle();
+}
+
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === MessageType.READER_APPLY_SPLIT_LAYOUT) {
+    scheduleSplitLayout(message.mode === "switched" ? "switched" : "split");
+  }
+});
+
+eventBus.on("pagesloaded", () => {
+  if (pendingSplitLayout) applySplitLayout(pendingSplitLayout);
 });
 
 function getDownloadName() {

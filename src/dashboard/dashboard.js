@@ -1,4 +1,4 @@
-import { requestSidePanelPopOut } from "../shared/side-panel-window.js";
+import { attachSplitScreenMenu } from "../components/split-screen-menu.js";
 import {
   deleteLibraryPaperGroup,
   getLibraryPaperSummary,
@@ -248,11 +248,11 @@ elements.search.addEventListener("input", () => {
   refreshRecords();
 });
 
-// The side panel moves to a window of its own (e.g. on a second screen) and keeps following this one.
-document.querySelector("#popOutSidePanel")?.addEventListener("click", () => {
-  requestSidePanelPopOut().catch((error) => {
-    elements.summary.textContent = `Could not open the side panel window: ${error.message || String(error)}`;
-  });
+// Split / Switch for the side panel's own window (e.g. on a second screen).
+attachSplitScreenMenu(document.querySelector("#popOutSidePanel"), {
+  onError: (error) => {
+    elements.summary.textContent = `Split screen failed: ${error.message || String(error)}`;
+  }
 });
 
 // Settings open the extension's Options page.

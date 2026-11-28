@@ -10,6 +10,8 @@ export const MessageType = Object.freeze({
   // The side panel moved into its own window (for a second screen).
   POP_OUT_SIDE_PANEL: "POP_OUT_SIDE_PANEL",
   SIDE_PANEL_POPPED_OUT: "SIDE_PANEL_POPPED_OUT",
+  SWITCH_SPLIT_SCREEN: "SWITCH_SPLIT_SCREEN",
+  READER_APPLY_SPLIT_LAYOUT: "READER_APPLY_SPLIT_LAYOUT",
   // The Reader (our PDF viewer) and the side panel's mind map talk through these.
   READER_READY: "READER_READY",
   READER_OPEN_NATIVE: "READER_OPEN_NATIVE",

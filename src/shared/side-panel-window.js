@@ -40,3 +40,11 @@ export async function requestSidePanelPopOut() {
   }
   return response;
 }
+
+export async function requestSplitScreenSwitch() {
+  const response = await chrome.runtime.sendMessage({ type: MessageType.SWITCH_SPLIT_SCREEN });
+  if (!response?.ok) {
+    throw new Error(response?.error || "Could not switch the windows.");
+  }
+  return response;
+}
