@@ -16,8 +16,6 @@ export function getSidePanelElements(root = document) {
     contextReadyIndicator: root.querySelector("#contextReadyIndicator"),
     statusLineShell: root.querySelector("#statusLineShell"),
     pdfStatus: root.querySelector("#pdfStatus"),
-    agentConnectionHelp: root.querySelector("#agentConnectionHelp"),
-    agentConnectionCommand: root.querySelector("#agentConnectionCommand"),
     copyAgentConnectionCommand: root.querySelector("#copyAgentConnectionCommand"),
     scrollToLatest: root.querySelector("#scrollToLatest"),
     selectionText: root.querySelector("#selectionText"),

@@ -77,16 +77,6 @@
           </div>
           <div id="statusLineShell" class="status-line-shell">
             <div id="pdfStatus" class="status-line muted">Loading...</div>
-            <div id="agentConnectionHelp" class="agent-connection-popover" role="dialog" aria-label="Agent connection help">
-              <p>Run in your terminal to connect with agents</p>
-              <div class="agent-connection-command-row">
-                <code id="agentConnectionCommand">cd "/Users/ziru/Documents/GitHub/PaperToaster" &amp;&amp; PAPER_CHAT_LOCAL_AGENT_TOKEN="paper-chat-local" node scripts/local-agent-server.js</code>
-                <button id="copyAgentConnectionCommand" class="agent-connection-copy" type="button">
-                  <span class="agent-connection-copy-icon" aria-hidden="true"></span>
-                  <span class="agent-connection-copy-label">Copy</span>
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       </header>
@@ -149,6 +139,10 @@
                 <span class="composer-focus-hint" aria-hidden="true"><kbd>↵</kbd></span>
                 <span id="modelCommandCompletion" class="model-command-completion" aria-hidden="true" hidden></span>
                 <span id="currentModelIndicator" class="current-model-indicator" hidden></span>
+                <button id="copyAgentConnectionCommand" class="agent-connection-copy composer-agent-command" type="button" title="Local agent is not running. Copy the command, paste it in Terminal, and the button disappears once the agent is up." aria-label="Local agent is not running. Copy the terminal command that starts it." hidden>
+                  <span class="agent-connection-copy-icon" aria-hidden="true"></span>
+                  <span class="agent-connection-copy-label">Copy agent command</span>
+                </button>
                 <span class="composer-send-hint" aria-hidden="true"><kbd>↵</kbd> Send<span class="composer-hint-separator"></span><kbd>⇧</kbd><kbd>↵</kbd> New line</span>
                 <div id="newThreadPromptHint" class="new-thread-prompt-hint" hidden><kbd>↵</kbd> Start a new thread</div>
                 <div id="promptPresetMenu" class="click-menu prompt-preset-menu" role="listbox" hidden></div>

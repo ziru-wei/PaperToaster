@@ -30,6 +30,7 @@ import { hydrateBreadTextElement } from "./bread-text.js";
 import { createSelectionPanelController } from "./selection-panel-controller.js";
 import { createSidePanelDocumentContext } from "./sidepanel-document-context.js";
 import { getSidePanelElements } from "./sidepanel-elements.js";
+import { createAgentOfflineComposerHint } from "./agent-offline-composer-hint.js";
 import { initializeUpdateNotice } from "../components/update-notice.js";
 
 import { createMindMapPanel } from "../mindmap/mindmap-panel.js";
@@ -150,6 +151,14 @@ const documentContext = createSidePanelDocumentContext({
     await showComparativeReadingContext(context);
   },
   onAskReadinessChange: updateAskReadiness,
+  onAgentConnectionError: () => agentOfflineHint.reportConnectionError(),
+  onDiagnostic: addDiagnostic
+});
+
+const agentOfflineHint = createAgentOfflineComposerHint({
+  promptField: elements.copyAgentConnectionCommand.closest(".prompt-field"),
+  textarea: elements.selectionQuestion,
+  button: elements.copyAgentConnectionCommand,
   onDiagnostic: addDiagnostic
 });
 
@@ -512,6 +521,7 @@ promptPresetMenu.load();
 savedQaToggleDrag.load();
 void loadSavedQaSettings();
 documentContext.start();
+agentOfflineHint.start();
 
 function updateAskReadiness() {
   syncSavedQuestionAnswerMode();
