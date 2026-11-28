@@ -32,6 +32,7 @@ import { createSidePanelDocumentContext } from "./sidepanel-document-context.js"
 import { getSidePanelElements } from "./sidepanel-elements.js";
 import { createAgentOfflineComposerHint } from "./agent-offline-composer-hint.js";
 import { initializeUpdateNotice } from "../components/update-notice.js";
+import { createDuplicatePaperNotice } from "../components/duplicate-paper-notice.js";
 
 import { createMindMapPanel } from "../mindmap/mindmap-panel.js";
 
@@ -39,6 +40,7 @@ const SAVED_QA_TOGGLE_TOP_KEY = "savedQaToggleTopPercent";
 
 const elements = getSidePanelElements();
 initializeUpdateNotice();
+const duplicatePaperNotice = createDuplicatePaperNotice({ onDiagnostic: (message) => addDiagnostic(message) });
 let composer = null;
 let paperActions = null;
 let conversation = null;
@@ -146,6 +148,8 @@ const documentContext = createSidePanelDocumentContext({
       ? { documentKey: nextDocumentKey, title: document?.title || "", inLibrary: true }
       : null);
     syncSavedQuestionAnswerMode();
+    // A newly added paper may repeat one already in the library.
+    void duplicatePaperNotice.check(nextDocumentKey);
   },
   onComparativeReadingContext: async (context) => {
     await showComparativeReadingContext(context);
