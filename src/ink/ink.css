@@ -1,0 +1,138 @@
+/* Pen strokes on area selections (src/ink/ink.js), in the Reader and the map. */
+
+.pt-ink-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pt-ink-layer.writing {
+  pointer-events: auto;
+  cursor: crosshair;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* The ink bar: three inks, eraser, undo, Done. */
+.pt-ink-bar {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+  border: 1px solid rgba(30, 33, 38, 0.1);
+  border-radius: 10px;
+  background: rgba(252, 252, 252, 0.97);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  font: 500 12px/1 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+
+.pt-ink-bar button,
+.pt-ink-tools button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: rgba(30, 33, 38, 0.78);
+  background: none;
+  cursor: pointer;
+}
+
+.pt-ink-bar button:hover,
+.pt-ink-tools button:hover {
+  background: rgba(30, 33, 38, 0.06);
+}
+
+.pt-ink-bar button[aria-pressed="true"],
+.pt-ink-tools button[aria-pressed="true"] {
+  color: #15171b;
+  background: rgba(30, 33, 38, 0.1);
+}
+
+.pt-ink-bar .pt-ink-colour,
+.pt-ink-tools .pt-ink-colour {
+  width: 24px;
+}
+
+.pt-ink-bar .pt-ink-colour i,
+.pt-ink-tools .pt-ink-colour i {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.95);
+}
+
+.pt-ink-bar .pt-ink-colour[aria-pressed="true"],
+.pt-ink-tools .pt-ink-colour[aria-pressed="true"] {
+  background: none;
+}
+
+.pt-ink-bar .pt-ink-colour[aria-pressed="true"] i,
+.pt-ink-tools .pt-ink-colour[aria-pressed="true"] i {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9), 0 0 0 3.5px rgba(30, 33, 38, 0.7);
+}
+
+.pt-ink-icon {
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+.pt-ink-bar .pt-ink-done {
+  width: auto;
+  margin-left: 3px;
+  padding: 0 10px;
+  color: #fff;
+  background: #2f2f2f;
+}
+
+.pt-ink-bar .pt-ink-done:hover {
+  background: #000;
+}
+
+/* The same tools inline, in the Reader's toolbar. */
+.pt-ink-tools {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.pt-ink-tools button {
+  width: 26px;
+  height: 26px;
+}
+
+/* Thin and thick: a short line of each width. */
+.pt-ink-width i {
+  display: block;
+  width: 14px;
+  border-radius: 2px;
+  background: currentColor;
+  transform: rotate(-35deg);
+}
+
+.pt-ink-width.thin i {
+  height: 1.5px;
+}
+
+.pt-ink-width.thick i {
+  height: 4px;
+}
+
+/* A page's strokes, over the page. */
+.pt-page-ink {
+  z-index: 6;
+}

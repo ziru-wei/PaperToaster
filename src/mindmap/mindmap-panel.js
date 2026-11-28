@@ -9,6 +9,7 @@
 
 import { MessageType } from "../shared/messages.js";
 import { TO_READ_PUSHED_KEY } from "../sync/to-read-export.js";
+import { attachInkWriting, createInkBar, createInkSurface, paintStrokes } from "../ink/ink.js";
 import {
   ANNOTATION_DRAG_TYPE,
   MIND_MAP_SELECTION_KEY,
@@ -28,7 +29,9 @@ import {
 import { layoutMindMap, layoutTwoSidedMindMap } from "./mindmap-layout.js";
 import {
   getAnnotationImages,
+  getPageInkStrokes,
   getReaderNotes,
+  pageInkChanges,
   restoreReaderNotes,
   saveMindMap,
   syncMindMapPdf,
@@ -79,6 +82,9 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     titleEditingId: "",
     // The card whose highlight's comment is being written.
     commentEditingId: "",
+    // The area card being drawn on with the pen, and the pen's ink and tool.
+    inkNodeId: "",
+    ink: { ink: "black", width: "thin", tool: "pen" },
     // Inline editing: what is typed so far, and where the caret goes first.
     editDraft: null,
     editCaret: "end",
@@ -633,6 +639,102 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     render();
   }
 
+  // An area's image with the page's pen strokes that fall in it (drawn here
+  // or in the Reader). Strokes are in PDF coordinates (y up).
+  function createAreaFigure(img, annotation) {
+    const figure = el("span", "mindmap-area-figure");
+    const rect = annotation.rects[0];
+    figure.append(img);
+    if (rect) {
+      figure.append(createInkSurface({
+        viewBox: [rect.x1, -rect.y2, rect.x2 - rect.x1, rect.y2 - rect.y1],
+        transform: "scale(1 -1)",
+        strokes: getPageInkStrokes(state.annotations.values(), annotation.page),
+        className: "pt-ink-layer pt-area-ink"
+      }));
+    }
+    return figure;
+  }
+
+  // ------------------------------------------------------------ pen on an area card
+  //
+  // "Draw" in an area card's menu: the pen writes on its image until Done,
+  // Escape or a click elsewhere. Strokes go to the page they are on, so the
+  // Reader shows them too; each one can be undone.
+
+  let inkSession = null;
+
+  function startMapInk(nodeId) {
+    stopMapInk();
+    state.inkNodeId = nodeId;
+    render();
+  }
+
+  function stopMapInk() {
+    if (!state.inkNodeId && !inkSession) return;
+    state.inkNodeId = "";
+    inkSession?.detach?.();
+    inkSession?.bar?.remove();
+    inkSession = null;
+    render();
+  }
+
+  // After a render: the card being drawn on takes the pen again.
+  function attachMapInk() {
+    if (!state.inkNodeId) return;
+    const node = state.nodes.find((item) => item.id === state.inkNodeId);
+    const annotation = state.annotations.get(node?.annotationId);
+    const card = cards.querySelector(`.mindmap-card[data-node-id="${CSS.escape(state.inkNodeId)}"]`);
+    const layer = card?.querySelector(".mindmap-area-figure .pt-ink-layer");
+    if (!annotation || annotation.kind !== "area" || !layer || state.view !== "map") {
+      if (!node || !annotation) stopMapInk();
+      return;
+    }
+    inkSession?.detach?.();
+    const history = inkSession?.history || [];
+    const page = annotation.page;
+    const current = () => getPageInkStrokes(state.annotations.values(), page);
+    const save = (strokes) => {
+      paintStrokes(layer.inkGroup, strokes);
+      void commit(pageInkChanges(state.annotations.values(), { documentKey: annotation.documentKey || state.documentKey, page, strokes }));
+    };
+    const detach = attachInkWriting(layer, {
+      getStrokes: current,
+      getTool: () => state.ink.tool,
+      getInk: () => state.ink.ink,
+      getWidth: () => state.ink.width,
+      onChange: (strokes) => {
+        history.push(current());
+        save(strokes);
+      }
+    });
+    let bar = inkSession?.bar;
+    if (!bar) {
+      bar = createInkBar({
+        state: state.ink,
+        iconBase: "../assets/icons/",
+        onAction: (action) => {
+          if (action === "done") stopMapInk();
+          else if (action === "undo" && inkSession?.history.length) save(inkSession.history.pop());
+        }
+      });
+      document.body.append(bar);
+    }
+    card.classList.add("inking");
+    inkSession = { detach, bar, history, card };
+    placeMapInkBar();
+  }
+
+  function placeMapInkBar() {
+    if (!inkSession?.card?.isConnected) return;
+    const bounds = inkSession.card.getBoundingClientRect();
+    const bar = inkSession.bar;
+    const left = Math.max(8, Math.min(window.innerWidth - bar.offsetWidth - 8, (bounds.left + bounds.right) / 2 - bar.offsetWidth / 2));
+    const below = bounds.bottom + 8;
+    const top = below + bar.offsetHeight < window.innerHeight - 8 ? below : Math.max(8, bounds.top - bar.offsetHeight - 8);
+    Object.assign(bar.style, { left: `${left}px`, top: `${top}px` });
+  }
+
   function createCardContent(node) {
     const fragment = document.createDocumentFragment();
     const annotation = state.annotations.get(node.annotationId);
@@ -647,7 +749,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         img.draggable = false;
         // Area cards are resized on the canvas; the width is kept on the card.
         if (Number(node.imageWidth) > 0) img.style.width = `${node.imageWidth}px`;
-        fragment.append(img);
+        fragment.append(createAreaFigure(img, annotation));
         const handle = el("span", "mindmap-resize");
         handle.title = "Drag to resize";
         handle.dataset.resize = node.id;
@@ -896,7 +998,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   function renderKanban() {
     const mapped = new Set(state.nodes.map((node) => node.annotationId).filter(Boolean));
     const nodeByAnnotation = new Map(state.nodes.filter((node) => node.annotationId).map((node) => [node.annotationId, node]));
-    const annotations = [...state.annotations.values()].sort((left, right) => {
+    const annotations = [...state.annotations.values()].filter((annotation) => annotation.kind !== "ink").sort((left, right) => {
       const a = left.rects[0];
       const b = right.rects[0];
       return ((a?.page || left.page) - (b?.page || right.page)) || ((b?.y2 || 0) - (a?.y2 || 0)) || ((a?.x1 || 0) - (b?.x1 || 0));
@@ -946,7 +1048,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         img.src = image.dataUrl;
         img.alt = "Area selected in the PDF";
         img.draggable = false;
-        item.append(img);
+        item.append(createAreaFigure(img, annotation));
       } else {
         const placeholder = el("div", "mindmap-card-placeholder");
         placeholder.textContent = "Area selection";
@@ -1022,6 +1124,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     else renderKanban();
     renderSelection();
     if (state.view === "map") focusInlineEdit();
+    if (state.view === "map") attachMapInk();
+    else if (state.inkNodeId) stopMapInk();
   }
 
   function setView(view) {
@@ -1278,6 +1382,9 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         node.title ? { icon: "eraser", label: "Remove title", run: () => updateNode(nodeId, { title: "" }) } : null,
         annotation?.kind === "text"
           ? { icon: "message-square-text", label: annotation.note ? "Edit comment" : "Add comment", run: () => startCommentEditing(nodeId) }
+          : null,
+        annotation?.kind === "area" && state.images.get(annotation.id)?.dataUrl
+          ? { icon: "pen-line", label: "Draw", run: () => startMapInk(nodeId) }
           : null
       ],
       [
@@ -1341,6 +1448,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   });
   document.addEventListener("pointerdown", (event) => {
     if (!contextMenu.contains(event.target)) hideContextMenu();
+    // A press off the card being drawn on puts the pen away.
+    if (state.inkNodeId && !event.target.closest?.(".pt-ink-layer.writing, .pt-ink-bar")) stopMapInk();
   }, true);
 
   function attachPointerHandling(surface, { pannable }) {
@@ -1662,6 +1771,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       else deleteSelected();
     } else if (event.key === "Escape") {
       hideContextMenu();
+      stopMapInk();
       selectLink("");
     } else if (event.key === " ") {
       event.preventDefault();

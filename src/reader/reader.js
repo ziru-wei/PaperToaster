@@ -4,6 +4,7 @@
 // back to the exact place a mind map card came from. The mind map itself lives
 // in the side panel; the two talk through extension messages.
 
+import { attachInkWriting, createInkBar, createInkSurface } from "../ink/ink.js";
 import * as pdfjsLib from "../../vendor/pdfjs/pdf.mjs";
 import { MessageType } from "../shared/messages.js";
 import { requestSidePanelPopOut } from "../shared/side-panel-window.js";
@@ -22,12 +23,15 @@ import {
   getAnnotationImages,
   getCachedPdf,
   getMindMap,
+  getPageInkStrokes,
   listAnnotations,
   listMindMapNodes,
   putAnnotationImage,
   putCachedPdf,
+  pageInkChanges,
   syncMindMapPdf,
-  updateAnnotation
+  updateAnnotation,
+  writeReaderNotes
 } from "../storage/reader-notes-store.js";
 import {
   ANNOTATION_DRAG_TYPE,
@@ -48,7 +52,7 @@ const VENDOR = chrome.runtime.getURL("vendor/pdfjs/");
 pdfjsLib.GlobalWorkerOptions.workerSrc = `${VENDOR}pdf.worker.mjs`;
 // The viewer components read PDF.js from a global.
 globalThis.pdfjsLib = pdfjsLib;
-const { EventBus, PDFFindController, PDFLinkService, PDFViewer } = await import("../../vendor/pdfjs/web/pdf_viewer.mjs");
+const { EventBus, PDFFindController, PDFLinkService, PDFViewer, SpreadMode } = await import("../../vendor/pdfjs/web/pdf_viewer.mjs");
 
 const HIGHLIGHT_DEFAULTS_KEY = "readerHighlightDefaultsV1";
 // "auto": every highlight in a library paper becomes a mind map card at once.
@@ -92,7 +96,12 @@ const state = {
   areaMode: false,
   focusedAnnotationId: "",
   // The annotation whose comment sticky is open for writing.
-  commentEditingId: ""
+  commentEditingId: "",
+  // The pen (toolbar): on or off, and its ink, width and tool.
+  inking: false,
+  ink: { ink: "black", width: "thin", tool: "pen" },
+  // Two pages side by side.
+  spread: false
 };
 
 const eventBus = new EventBus();
@@ -236,6 +245,9 @@ function saveViewState() {
 }
 
 eventBus.on("pagesinit", () => {
+  chrome.storage.local.get(SPREAD_KEY).then((stored) => {
+    if (stored?.[SPREAD_KEY]) setSpread(true, { save: false });
+  }).catch(() => {});
   let saved = null;
   try {
     saved = JSON.parse(localStorage.getItem(viewStateKey) || "null");
@@ -494,6 +506,7 @@ function drawPageAnnotations(pageNumber) {
   layer.replaceChildren(...rects);
   drawPageComments(pageNumber, parts);
   drawPageHandles(pageNumber, parts);
+  drawPageInk(pageNumber, parts);
 }
 
 // ---------------------------------------------------------------- adjusting a range
@@ -1045,6 +1058,7 @@ function findAnnotationAt(point) {
 let areaDrag = null;
 
 elements.viewer.addEventListener("mousedown", (event) => {
+  if (state.inking) return;
   if (event.button !== 0 || (!state.areaMode && !event.altKey)) return;
   const point = getPagePoint(event);
   if (!point) return;
@@ -1084,7 +1098,8 @@ window.addEventListener("mouseup", async (event) => {
     }
     return;
   }
-  if (event.target.closest?.(".reader-popover, .reader-toolbar, .reader-find, .reader-outline")) return;
+  if (event.target.closest?.(".reader-popover, .reader-toolbar, .reader-find, .reader-outline, .pt-ink-bar")) return;
+  if (state.inking) return;
   // Let the selection settle before reading it.
   window.setTimeout(() => {
     const selection = window.getSelection();
@@ -1107,6 +1122,7 @@ window.addEventListener("mouseup", async (event) => {
 });
 
 function setAreaMode(active) {
+  if (active && state.inking) setInking(false);
   state.areaMode = active;
   document.body.classList.toggle("area-mode", active);
   $("areaToggle").setAttribute("aria-pressed", String(active));
@@ -1236,6 +1252,96 @@ async function showAnnotationMenu(annotation, x, y) {
   if (bounds) placePopover(elements.annotationMenu, (bounds.left + bounds.right) / 2, bounds.bottom, bounds.top);
   else placePopover(elements.annotationMenu, x, y);
 }
+
+// ---------------------------------------------------------------- pen
+//
+// The pen in the toolbar writes anywhere on the pages while it is on. Each
+// page's strokes are kept in PDF coordinates on one "ink" annotation, so they
+// sync, and an area card in the mind map shows (and takes) the strokes in the
+// part of the page it cut out.
+
+const inkWriting = new Map();   // page number -> detach()
+const inkHistory = [];          // [{ page, strokes }] to undo, latest last
+
+function drawPageInk(pageNumber, parts = getPageParts(pageNumber)) {
+  if (!parts) return;
+  inkWriting.get(pageNumber)?.();
+  inkWriting.delete(pageNumber);
+  const base = parts.viewport.clone({ scale: 1 });
+  const svg = createInkSurface({
+    viewBox: [0, 0, base.width, base.height],
+    transform: `matrix(${base.transform.join(" ")})`,
+    strokes: getPageInkStrokes(state.annotations, pageNumber),
+    className: "pt-ink-layer pt-page-ink"
+  });
+  parts.div.querySelector(":scope > .pt-page-ink")?.remove();
+  parts.div.append(svg);
+  if (!state.inking) return;
+  inkWriting.set(pageNumber, attachInkWriting(svg, {
+    getStrokes: () => getPageInkStrokes(state.annotations, pageNumber),
+    getTool: () => state.ink.tool,
+    getInk: () => state.ink.ink,
+    getWidth: () => state.ink.width,
+    onChange: (strokes) => {
+      inkHistory.push({ page: pageNumber, strokes: getPageInkStrokes(state.annotations, pageNumber) });
+      if (inkHistory.length > 200) inkHistory.shift();
+      void savePageStrokes(pageNumber, strokes);
+    }
+  }));
+}
+
+async function savePageStrokes(pageNumber, strokes) {
+  const changes = pageInkChanges(state.annotations, { documentKey, page: pageNumber, strokes });
+  // Shown at once; the stored copy follows.
+  const replaced = new Set([...changes.deleteAnnotationIds, ...changes.putAnnotations.map((item) => item.id)]);
+  state.annotations = [...state.annotations.filter((item) => !replaced.has(item.id)), ...changes.putAnnotations];
+  drawPageInk(pageNumber);
+  await writeReaderNotes(changes);
+  await reloadAnnotations();
+  notifyNotesChanged();
+}
+
+function undoInk() {
+  const last = inkHistory.pop();
+  if (last) void savePageStrokes(last.page, last.strokes);
+}
+
+const inkTools = createInkBar({
+  state: state.ink,
+  iconBase: "../assets/icons/",
+  done: false,
+  className: "pt-ink-tools",
+  onAction: (action) => { if (action === "undo") undoInk(); }
+});
+$("inkTools").append(inkTools);
+
+function setInking(active) {
+  state.inking = active;
+  if (active) {
+    hidePopovers();
+    if (state.areaMode) setAreaMode(false);
+    window.getSelection()?.removeAllRanges();
+  }
+  document.body.classList.toggle("inking", active);
+  $("penToggle").setAttribute("aria-pressed", String(active));
+  $("inkTools").hidden = !active;
+  drawAllAnnotations();
+}
+
+$("penToggle").addEventListener("click", () => setInking(!state.inking));
+
+// ---------------------------------------------------------------- two pages
+
+const SPREAD_KEY = "readerSpreadV1";
+
+function setSpread(active, { save = true } = {}) {
+  state.spread = active;
+  pdfViewer.spreadMode = active ? SpreadMode.ODD : SpreadMode.NONE;
+  $("spreadToggle").setAttribute("aria-pressed", String(active));
+  if (save) chrome.storage.local.set({ [SPREAD_KEY]: active }).catch(() => {});
+}
+
+$("spreadToggle").addEventListener("click", () => setSpread(!state.spread));
 
 // ---------------------------------------------------------------- area images
 
@@ -1375,6 +1481,11 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     hidePopovers();
     if (state.areaMode) setAreaMode(false);
+    if (state.inking) setInking(false);
+  }
+  if (state.inking && (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
+    event.preventDefault();
+    undoInk();
   }
 });
 

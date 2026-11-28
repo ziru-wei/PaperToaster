@@ -657,3 +657,28 @@ body.adjusting-annotation * {
   cursor: grabbing !important;
   user-select: none;
 }
+
+/* The pen is on: the pages take the pen; text, highlights and stickies wait. */
+body.inking .textLayer,
+body.inking .pt-rect,
+body.inking .pt-comment,
+body.inking .pt-handle {
+  pointer-events: none;
+}
+
+body.inking .textLayer {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.reader-ink-tools {
+  display: flex;
+  align-items: center;
+  margin-left: 2px;
+  padding-left: 4px;
+  border-left: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.reader-ink-tools[hidden] {
+  display: none;
+}

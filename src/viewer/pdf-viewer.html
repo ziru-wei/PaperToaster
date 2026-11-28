@@ -7,6 +7,7 @@
     <link rel="icon" href="../assets/extension/icon-32.png">
     <link rel="stylesheet" href="../../vendor/pdfjs/web/pdf_viewer.css">
     <link rel="stylesheet" href="../reader/reader.css">
+    <link rel="stylesheet" href="../ink/ink.css">
   </head>
   <body>
     <header id="readerToolbar" class="reader-toolbar">
@@ -30,10 +31,13 @@
           <option id="zoomCustom" value="custom" hidden></option>
         </select>
         <button id="zoomIn" class="reader-button" type="button" title="Zoom in" aria-label="Zoom in"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/zoom-in.svg&quot;)" aria-hidden="true"></span></button>
+        <button id="spreadToggle" class="reader-button" type="button" title="Two pages side by side" aria-label="Two pages side by side" aria-pressed="false"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/book-open.svg&quot;)" aria-hidden="true"></span></button>
       </div>
       <div class="reader-group">
         <button id="findToggle" class="reader-button" type="button" title="Find (⌘F)" aria-label="Find"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/search.svg&quot;)" aria-hidden="true"></span></button>
         <button id="areaToggle" class="reader-button" type="button" title="Select an area (hold ⌥ and drag)" aria-label="Select an area" aria-pressed="false"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/square-dashed.svg&quot;)" aria-hidden="true"></span></button>
+        <button id="penToggle" class="reader-button" type="button" title="Pen: write on the pages (Esc to stop)" aria-label="Pen" aria-pressed="false"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/pen-line.svg&quot;)" aria-hidden="true"></span></button>
+        <div id="inkTools" class="reader-ink-tools" hidden></div>
       </div>
       <div id="defaultColors" class="reader-group reader-colors" role="radiogroup" aria-label="Highlight color"></div>
       <div id="cardMode" class="reader-mode-switch" role="radiogroup" aria-label="Mind map cards">

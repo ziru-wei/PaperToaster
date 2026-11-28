@@ -235,3 +235,29 @@ test("to-read files: one per red underline, pushed survives rewrites, trashed fi
   assert.equal((await syncToReadFolder(client, entries, storage)).written, 1);
   assert.match(fileOf("u2")[1].content, /pushed: false\nread: true/);
 });
+
+test("pen strokes: compact points, one ink record per page, erased by reach", async () => {
+  const { encodePoints, decodePoints, normalizeStrokes, createStroke, strokeHit, INKS, INK_WIDTHS } = await import("../src/ink/ink.js");
+  const { normalizeAnnotation, pageInkChanges, getPageInkStrokes } = await import("../src/storage/reader-notes-store.js");
+  const points = [[1.25, 2.5, 0.5], [10, 4.75, 0.6], [20.5, 8, 0.4]];
+  assert.deepEqual(decodePoints(encodePoints(points)), points);
+  const stroke = createStroke([[0, 0, 0.5], [5, 0, 0.5], [10, 0, 0.5], [20, 0, 0.5]], { color: INKS.red, id: "s1", size: INK_WIDTHS.thick });
+  assert.equal(stroke.size, INK_WIDTHS.thick);
+  assert.ok(strokeHit(stroke, [15, 3]));
+  assert.ok(!strokeHit(stroke, [15, 30]));
+  assert.deepEqual(normalizeStrokes([stroke, { id: "bad", pts: [1, "x", 2] }, null]).map((item) => item.id), ["s1"]);
+  assert.equal(normalizeStrokes([{ ...stroke, color: "hotpink" }])[0].color, INKS.black);
+
+  // The first stroke on a page makes its ink record; highlights keep no strokes.
+  const first = pageInkChanges([], { documentKey: "doc", page: 3, strokes: [stroke] });
+  const record = normalizeAnnotation(first.putAnnotations[0]);
+  assert.deepEqual([record.kind, record.page, record.strokes], ["ink", 3, [stroke]]);
+  assert.equal(normalizeAnnotation({ kind: "text", rects: [], strokes: [stroke] }).strokes, undefined);
+  // Two devices' records for one page show together and merge on the next change.
+  const other = { ...record, id: "ink-other", strokes: [{ ...stroke, id: "s2" }] };
+  assert.deepEqual(getPageInkStrokes([record, other], 3).map((item) => item.id), ["s1", "s2"]);
+  const merged = pageInkChanges([record, other], { documentKey: "doc", page: 3, strokes: [stroke] });
+  assert.deepEqual([merged.putAnnotations[0].id, merged.deleteAnnotationIds], [record.id, ["ink-other"]]);
+  // Erasing everything removes the record.
+  assert.deepEqual(pageInkChanges([record], { documentKey: "doc", page: 3, strokes: [] }).deleteAnnotationIds, [record.id]);
+});

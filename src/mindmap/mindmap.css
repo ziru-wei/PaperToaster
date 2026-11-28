@@ -824,3 +824,24 @@ section.kanban-column.drop-after {
   color: #b0b0b0;
   pointer-events: none;
 }
+
+/* An area's image with its pen strokes over it (src/ink/ink.js). */
+.mindmap-area-figure {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.kanban-item .mindmap-area-figure {
+  width: 100%;
+}
+
+.mindmap-card.inking {
+  cursor: crosshair;
+}
+
+/* Only the part of the page the area cut out. */
+.mindmap-area-figure .pt-area-ink {
+  overflow: hidden;
+}

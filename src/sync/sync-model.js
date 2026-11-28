@@ -27,7 +27,7 @@ export const SETTINGS_KEYS = [
   "dashboardPaperViewSettings", "paperLabelColumnsV1", "dashboardSavedViewsV1",
   "mindMapKanbanOrderV1",
   // Reader and mind map preferences.
-  "readerHighlightDefaultsV1", "readerCardModeV1", "mindMapViewV2", "mindMapKanbanDisplayV1",
+  "readerHighlightDefaultsV1", "readerCardModeV1", "readerSpreadV1", "mindMapViewV2", "mindMapKanbanDisplayV1",
   // Legacy keys stay accepted so replicas written by earlier builds still validate.
   "dashboardPaperListColumns"
 ];

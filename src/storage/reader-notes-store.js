@@ -1,3 +1,4 @@
+import { normalizeStrokes } from "../ink/ink.js";
 import {
   ANNOTATION_IMAGE_STORE,
   LOCAL_PDF_STORE,
@@ -22,7 +23,7 @@ import {
 //
 // Annotation: { id, documentKey, kind: "text" | "area", page (1-based),
 //   rects: [{ page, x1, y1, x2, y2 }] in PDF points (y up), text, color, style,
-//   read (underlines: the user has read what it points to), createdAt, updatedAt }
+//   strokes (kind "ink": a page's pen strokes, see src/ink/ink.js), read (underlines: the user has read what it points to), createdAt, updatedAt }
 // Annotations exist for any PDF, in the library or not. A mind map card points
 // at its annotation by id; every record names its paper, so a map could later
 // hold cards from several papers.
@@ -51,7 +52,8 @@ export function normalizeAnnotation(value, now = Date.now()) {
   return {
     id: String(value?.id || createRecordId("ann")),
     documentKey: String(value?.documentKey || ""),
-    kind: value?.kind === "area" ? "area" : "text",
+    // "ink" holds a page's pen strokes (no rects, never a card).
+    kind: value?.kind === "area" ? "area" : value?.kind === "ink" ? "ink" : "text",
     page,
     rects,
     text: String(value?.text || "").replace(/\s+/g, " ").trim().slice(0, MAX_ANNOTATION_TEXT_CHARS),
@@ -61,9 +63,34 @@ export function normalizeAnnotation(value, now = Date.now()) {
     color: normalizeHighlightColor(value?.color, value?.kind === "area" ? "fill" : normalizeHighlightStyle(value?.style)),
     style: value?.kind === "area" ? "fill" : normalizeHighlightStyle(value?.style),
     read: value?.read === true,
+    // A page's pen strokes (src/ink/ink.js), in PDF coordinates.
+    ...(value?.kind === "ink" ? { strokes: normalizeStrokes(value.strokes) } : {}),
     createdAt: Number(value?.createdAt) || now,
     updatedAt: Number(value?.updatedAt) || now
   };
+}
+
+// --- A page's pen strokes ------------------------------------------------------
+//
+// One "ink" annotation per page holds its strokes. Two devices may each have
+// made one for the same page: they show together, and the next change merges
+// them into the first.
+
+export function getPageInkStrokes(annotations, page) {
+  return [...annotations].filter((item) => item.kind === "ink" && item.page === page).flatMap((item) => item.strokes || []);
+}
+
+// The writes that make `strokes` the page's strokes.
+export function pageInkChanges(annotations, { documentKey, page, strokes }) {
+  const records = [...annotations].filter((item) => item.kind === "ink" && item.page === page);
+  const [primary, ...others] = records;
+  const deleteAnnotationIds = others.map((item) => item.id);
+  if (!strokes.length) return { putAnnotations: [], deleteAnnotationIds: [...deleteAnnotationIds, ...(primary ? [primary.id] : [])] };
+  const now = Date.now();
+  const record = primary
+    ? { ...primary, strokes, updatedAt: now }
+    : { id: createRecordId("ink"), documentKey, kind: "ink", page, rects: [], text: "", color: "gray", style: "fill", strokes, createdAt: now, updatedAt: now };
+  return { putAnnotations: [record], deleteAnnotationIds };
 }
 
 export async function listAnnotations(documentKey) {
