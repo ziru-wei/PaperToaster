@@ -14,6 +14,7 @@ import {
   saveAiSettings
 } from "../storage/ai-settings-store.js";
 import { listLocalAgentModels, testLocalAgentConnection } from "../ai/local-agent-client.js";
+import { buildLocalAgentCommand } from "../shared/local-agent-command.js";
 import { stripStoredAssistantEmphasisMarkers } from "../storage/maintenance-store.js";
 import {
   MIN_COMPARISON_PAPERS,
@@ -287,7 +288,7 @@ function renderAiSettings(settings) {
   elements.aiLocalAuthToken.value = "";
   elements.aiDebugMode.checked = Boolean(settings.debugMode);
   elements.aiSystemPrompt.value = settings.systemPrompt;
-  elements.localAgentCommand.value = buildLocalAgentCommand();
+  elements.localAgentCommand.value = buildLocalAgentCommand(settings.localAuthToken);
   renderAiSectionStatuses(settings);
 }
 
@@ -515,9 +516,6 @@ async function copyLocalAgentCommand() {
   }
 }
 
-function buildLocalAgentCommand() {
-  return 'cd "/Users/ziru/Documents/GitHub/PaperToaster" && PAPER_CHAT_LOCAL_AGENT_TOKEN="paper-chat-local" node scripts/local-agent-server.js';
-}
 
 async function loadPresets() {
   try {

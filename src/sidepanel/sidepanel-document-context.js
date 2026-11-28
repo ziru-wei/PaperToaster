@@ -31,6 +31,7 @@ export function createSidePanelDocumentContext({
   onDocumentChange,
   onComparativeReadingContext,
   onAskReadinessChange,
+  onAgentConnectionError,
   onDiagnostic
 }) {
   let activeTab = null;
@@ -44,7 +45,6 @@ export function createSidePanelDocumentContext({
   let manualParseReady = false;
   let preservedViewTabId = null;
   let preservingExternalNavigation = false;
-  let copyFeedbackTimer = null;
 
   elements.reloadPdf.addEventListener("click", () => {
     const confirmed = window.confirm(
@@ -58,11 +58,6 @@ export function createSidePanelDocumentContext({
   elements.downloadPaperArtifacts.addEventListener("click", downloadCurrentParserArtifacts);
   elements.openPaperUrl.addEventListener("click", openCurrentPaperUrl);
   elements.documentTitle.addEventListener("input", updateManualDocumentTitle);
-  elements.pdfStatus.addEventListener("click", toggleAgentConnectionHelp);
-  elements.pdfStatus.addEventListener("keydown", handleAgentConnectionHelpKeydown);
-  elements.copyAgentConnectionCommand.addEventListener("click", copyAgentConnectionCommand);
-  document.addEventListener("pointerdown", handleAgentConnectionOutsidePointerDown);
-  document.addEventListener("keydown", handleAgentConnectionDocumentKeydown);
 
   function start() {
     refreshState();
@@ -565,87 +560,13 @@ export function createSidePanelDocumentContext({
   }
 
   function setAgentConnectionErrorState(isAgentConnectionError) {
-    elements.pdfStatus.classList.toggle("agent-connection-error", isAgentConnectionError);
+    // The copy-command fallback lives in the composer; only a failed Agent
+    // request turns it on here, and the composer clears it once the Agent answers.
     if (isAgentConnectionError) {
-      elements.pdfStatus.setAttribute("role", "button");
-      elements.pdfStatus.setAttribute("tabindex", "0");
-      elements.pdfStatus.setAttribute("aria-haspopup", "dialog");
-      elements.pdfStatus.setAttribute("aria-expanded", "false");
-      elements.pdfStatus.setAttribute("aria-label", "Failed to fetch. Show agent connection help.");
-      return;
-    }
-
-    elements.pdfStatus.removeAttribute("role");
-    elements.pdfStatus.removeAttribute("tabindex");
-    elements.pdfStatus.removeAttribute("aria-haspopup");
-    elements.pdfStatus.removeAttribute("aria-expanded");
-    elements.pdfStatus.removeAttribute("aria-label");
-    resetAgentConnectionCopyFeedback();
-  }
-
-  function toggleAgentConnectionHelp(event) {
-    if (!elements.pdfStatus.classList.contains("agent-connection-error")) {
-      return;
-    }
-    event?.stopPropagation?.();
-    const isOpen = elements.pdfStatus.getAttribute("aria-expanded") === "true";
-    elements.pdfStatus.setAttribute("aria-expanded", String(!isOpen));
-  }
-
-  function handleAgentConnectionHelpKeydown(event) {
-    if (event.key !== "Enter" && event.key !== " ") {
-      return;
-    }
-    event.preventDefault();
-    toggleAgentConnectionHelp(event);
-  }
-
-  function handleAgentConnectionOutsidePointerDown(event) {
-    if (!elements.statusLineShell.contains(event.target)) {
-      closeAgentConnectionHelp();
+      onAgentConnectionError?.();
     }
   }
 
-  function handleAgentConnectionDocumentKeydown(event) {
-    if (event.key === "Escape") {
-      closeAgentConnectionHelp();
-    }
-  }
-
-  function closeAgentConnectionHelp() {
-    if (elements.pdfStatus.classList.contains("agent-connection-error")) {
-      elements.pdfStatus.setAttribute("aria-expanded", "false");
-    }
-  }
-
-  async function copyAgentConnectionCommand(event) {
-    event.stopPropagation();
-    try {
-      await navigator.clipboard.writeText(elements.agentConnectionCommand.textContent.trim());
-      showAgentConnectionCopyFeedback("Copied", true);
-    } catch (error) {
-      showAgentConnectionCopyFeedback("Copy failed", false);
-      onDiagnostic?.(`Could not copy local agent command: ${error.message || String(error)}`);
-    }
-  }
-
-  function showAgentConnectionCopyFeedback(label, copied) {
-    window.clearTimeout(copyFeedbackTimer);
-    const labelElement = elements.copyAgentConnectionCommand.querySelector(".agent-connection-copy-label");
-    labelElement.textContent = label;
-    elements.copyAgentConnectionCommand.classList.toggle("copied", copied);
-    copyFeedbackTimer = window.setTimeout(resetAgentConnectionCopyFeedback, 1200);
-  }
-
-  function resetAgentConnectionCopyFeedback() {
-    window.clearTimeout(copyFeedbackTimer);
-    copyFeedbackTimer = null;
-    const labelElement = elements.copyAgentConnectionCommand.querySelector(".agent-connection-copy-label");
-    if (labelElement) {
-      labelElement.textContent = "Copy";
-    }
-    elements.copyAgentConnectionCommand.classList.remove("copied");
-  }
 
   function setBusy(button, busy) {
     button.disabled = busy;
