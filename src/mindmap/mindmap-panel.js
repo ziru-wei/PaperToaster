@@ -1546,13 +1546,26 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     }
   }
 
+  // A trackpad pinch arrives as ctrl + small pixel deltas and keeps the
+  // original rate. A mouse wheel (⌘ or ctrl held) sends line/page steps or
+  // ~100px per notch, which at that rate jumps ~2.7x per notch; it is
+  // capped so one notch zooms about 10%.
+  function wheelZoomFactor(event) {
+    const delta = event.deltaMode === 1 ? event.deltaY * 33
+      : event.deltaMode === 2 ? event.deltaY * 100
+        : event.deltaY;
+    const isPinch = event.ctrlKey && !event.metaKey && event.deltaMode === 0 && Math.abs(delta) < 50;
+    if (isPinch) return Math.exp(-delta * 0.01);
+    return Math.exp(-Math.max(-100, Math.min(100, delta)) * 0.001);
+  }
+
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
     if (event.ctrlKey || event.metaKey) {
       const bounds = canvas.getBoundingClientRect();
       const px = event.clientX - bounds.left;
       const py = event.clientY - bounds.top;
-      const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, state.zoom * Math.exp(-event.deltaY * 0.01)));
+      const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, state.zoom * wheelZoomFactor(event)));
       // Zoom around the pointer.
       state.pan = {
         x: px - ((px - state.pan.x) / state.zoom) * zoom,
