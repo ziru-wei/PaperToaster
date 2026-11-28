@@ -23,8 +23,20 @@ function createMaskIcon(className) {
 }
 
 // `actions`: select(id), create(type) → id, rename(id, name), duplicate(id) → id,
-// remove(id), togglePin(id), reorder(id, index).
+// remove(id), togglePin(id), reorder(id, index), changeType(id, type).
 export function renderViewSwitch(container, { views, activeViewId, actions, onOpenMenu }) {
+  // Double-clicking a segment renames it in place. Listened for on the
+  // container: the first click opens the view and redraws the segments.
+  container._viewSwitchActions = actions;
+  if (!container._viewSwitchRenameAttached) {
+    container._viewSwitchRenameAttached = true;
+    container.addEventListener("dblclick", (event) => {
+      const button = event.target.closest?.(".paper-view-switch-option[data-view-id]");
+      if (!button || button.tagName !== "BUTTON") return;
+      event.preventDefault();
+      startSegmentRename(container, button.dataset.viewId, container._viewSwitchActions);
+    });
+  }
   const buttons = getSegmentedViews(views, activeViewId).map((view) => {
     const active = view.id === activeViewId;
     const button = document.createElement("button");
@@ -44,7 +56,13 @@ export function renderViewSwitch(container, { views, activeViewId, actions, onOp
     // Right-click offers the same actions as the view's ⋯ in the menu.
     button.addEventListener("contextmenu", (event) => {
       event.preventDefault();
-      openViewActionsMenu({ anchor: button, viewId: view.id, getViews: () => views, actions });
+      openViewActionsMenu({
+        anchor: button,
+        viewId: view.id,
+        getViews: () => views,
+        actions,
+        onRename: () => startSegmentRename(container, view.id, actions)
+      });
     });
     return button;
   });
@@ -62,6 +80,56 @@ export function renderViewSwitch(container, { views, activeViewId, actions, onOp
   });
   container.replaceChildren(...buttons, more);
   return more;
+}
+
+// Swaps a segment for a name field; Enter or leaving it saves, Escape cancels.
+function startSegmentRename(container, viewId, actions) {
+  const button = [...container.querySelectorAll(".paper-view-switch-option")].find((item) => item.dataset.viewId === viewId);
+  const label = button?.querySelector(".paper-view-switch-label");
+  if (!button || !label || button.tagName !== "BUTTON") return;
+  const name = label.textContent;
+  const field = document.createElement("span");
+  field.className = `${button.className} renaming`;
+  field.dataset.viewId = viewId;
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "paper-view-switch-rename";
+  input.value = name;
+  input.maxLength = 40;
+  input.size = Math.max(4, Math.min(name.length + 1, 24));
+  input.dataset.escapeLocal = "true";
+  input.setAttribute("aria-label", "View name");
+  input.addEventListener("input", () => {
+    input.size = Math.max(4, Math.min(input.value.length + 1, 24));
+  });
+  const icon = button.querySelector(".paper-view-icon")?.cloneNode(true);
+  field.append(...(icon ? [icon] : []), input);
+  let finished = false;
+  const finish = (commit) => {
+    if (finished) return;
+    finished = true;
+    const value = input.value.trim();
+    field.replaceWith(button);
+    if (commit && value && value !== name) {
+      label.textContent = value;
+      actions.rename(viewId, value);
+    }
+  };
+  input.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      finish(true);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      finish(false);
+    }
+  });
+  input.addEventListener("blur", () => finish(true));
+  button.replaceWith(field);
+  input.focus();
+  input.select();
 }
 
 export function openViewsMenu({ anchor, getViews, getActiveViewId, actions, renameViewId = "" }) {
@@ -287,7 +355,7 @@ export function openViewActionsMenu({ anchor, viewId, getViews, actions, onRenam
     },
     { label: "Delete", disabled: views.length <= 1, title: views.length <= 1 ? "The last view cannot be deleted" : "", danger: true, onSelect: () => actions.remove(view.id) }
   ];
-  popover.element.replaceChildren(...items.map((item) => {
+  const actionButtons = items.map((item) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "click-menu-item";
@@ -300,7 +368,39 @@ export function openViewActionsMenu({ anchor, viewId, getViews, actions, onRenam
       item.onSelect();
     });
     return button;
-  }));
+  });
+  popover.element.replaceChildren(...(actions.changeType ? [createLayoutSection(view, (type) => {
+    popover.close();
+    actions.changeType(view.id, type);
+  })] : []), ...actionButtons);
   popover.position();
   return popover;
+}
+
+// Like Notion's "Layout": the view keeps its name, sort, grouping and filters
+// and changes how its papers are laid out.
+function createLayoutSection(view, onSelect) {
+  const section = document.createElement("div");
+  section.className = "sort-menu-section views-layout-section";
+  section.setAttribute("role", "group");
+  section.setAttribute("aria-label", "Layout");
+  const heading = document.createElement("p");
+  heading.className = "click-menu-heading";
+  heading.textContent = "Layout";
+  section.append(heading, ...PAPER_VIEW_OPTIONS.map((option) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "click-menu-item sort-menu-option views-layout-option";
+    button.setAttribute("role", "menuitemradio");
+    button.setAttribute("aria-checked", String(option.id === view.type));
+    const label = document.createElement("span");
+    label.textContent = option.label;
+    button.append(createViewIcon(option.id), label);
+    button.addEventListener("click", () => {
+      if (option.id === view.type) return;
+      onSelect(option.id);
+    });
+    return button;
+  }));
+  return section;
 }

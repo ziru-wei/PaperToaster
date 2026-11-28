@@ -1610,8 +1610,8 @@ function createPropertyContent(propertyId, {
     case "openTab":
       return isOpenInBrowser ? createOpenIndicator() : "";
     case "isMap":
-      // Read-only, so only papers with a map show a (checked) box.
-      return paper.isMap ? createMapIndicator(true) : "";
+      // Read-only. Like the star: dark with a map, a faint outline without (cards leave it out).
+      return paper.isMap || !compact ? createMapIndicator(Boolean(paper.isMap)) : "";
     default:
       return "";
   }
@@ -1671,10 +1671,10 @@ function createLabelColumnControl(paper, columnId, libraryView) {
   });
 }
 
-// isMap: a read-only Notion-style checkbox, checked when the paper has a mind map.
+// isMap: a read-only map icon, dark when the paper has a mind map, like a set star.
 function createMapIndicator(checked) {
   const indicator = document.createElement("span");
-  indicator.className = `notion-checkbox${checked ? " checked" : ""}`;
+  indicator.className = `paper-map-indicator${checked ? " has-map" : ""}`;
   indicator.setAttribute("role", "img");
   indicator.setAttribute("aria-label", checked ? "Has a mind map" : "No mind map");
   indicator.title = checked ? "Has a mind map" : "No mind map";
@@ -1812,10 +1812,17 @@ function createPaperListHeader({ container, listProperties, visibleProperties, o
     const cell = document.createElement("div");
     cell.className = `paper-list-header-cell paper-list-cell-${property.id}`;
     cell.dataset.propertyId = property.id;
-    cell.title = property.sortType ? "Click for sort and options · drag to move" : "Drag to move";
-    if (property.id === "star") {
+    const renamable = isPaperListColumnRenamable(property.id);
+    cell.title = [
+      "Right-click for sort and options",
+      renamable ? "double-click to rename" : "",
+      "drag to move"
+    ].filter(Boolean).join(" · ");
+    if (property.id === "star" || property.id === "isMap") {
+      // Icon columns have an icon for a heading, no text.
       const icon = document.createElement("span");
-      icon.className = "icon-mask paper-list-star-heading";
+      icon.className = `icon-mask ${property.id === "star" ? "paper-list-star-heading" : "paper-list-map-heading"}`;
+      icon.title = property.id === "isMap" ? "Has a mind map" : "";
       icon.setAttribute("role", "img");
       icon.setAttribute("aria-label", property.label);
       cell.append(icon);
@@ -1847,38 +1854,93 @@ function createPaperListHeader({ container, listProperties, visibleProperties, o
     header.append(cell);
   });
   header.append(document.createElement("div"));
-  // Right-click opens the same column menu as a click.
+  // Right-click opens the column menu; a plain click only starts a drag.
   header.addEventListener("contextmenu", (event) => {
     const cell = event.target.closest(".paper-list-header-cell");
     if (!cell) return;
     event.preventDefault();
-    header._openColumnMenu?.(cell, getPointerAnchorRect(event));
+    openColumnMenu(cell, getPointerAnchorRect(event));
   });
-  attachPaperListHeaderReordering(header, {
-    listProperties,
-    onUpdateViewProperties,
-    onOpenColumnMenu: header._openColumnMenu = (cell, anchorRect = cell.getBoundingClientRect()) => openPaperListColumnMenu({
-      anchorRect,
-      property: listProperties.find((item) => item.id === cell.dataset.propertyId),
-      activeSort,
-      sortDirection: listSort.sortDirection,
-      onSort: (propertyId, direction, kind) => listSort.onSortByProperty?.(propertyId, direction, kind),
-      onUpdate: (propertyId, changes) => onUpdateViewProperties?.(PAPER_VIEW.LIST, listProperties.map((item) => (
-        item.id === propertyId ? { ...item, ...changes } : item
-      ))),
-      hiddenProperties: listProperties
-        .filter((item) => !item.visible && !(item.id === "star" && container.dataset.libraryView === "archive"))
-        .map((item) => getPaperPropertyDefinition(item.id))
-        .filter(Boolean),
-      onAddColumn: (afterId, addedId) => {
-        const added = { ...listProperties.find((item) => item.id === addedId), visible: true };
-        const rest = listProperties.filter((item) => item.id !== addedId);
-        rest.splice(rest.findIndex((item) => item.id === afterId) + 1, 0, added);
-        onUpdateViewProperties?.(PAPER_VIEW.LIST, rest);
-      }
-    })
+  // Double-clicking a column that can be renamed edits its name in place.
+  header.addEventListener("dblclick", (event) => {
+    const cell = event.target.closest(".paper-list-header-cell");
+    if (!cell || event.target.closest(".paper-list-resize-handle") || !isPaperListColumnRenamable(cell.dataset.propertyId)) return;
+    event.preventDefault();
+    startPaperListColumnRename(cell);
+  });
+  attachPaperListHeaderReordering(header, { listProperties, onUpdateViewProperties });
+  const openColumnMenu = (cell, anchorRect = cell.getBoundingClientRect()) => openPaperListColumnMenu({
+    anchorRect,
+    property: listProperties.find((item) => item.id === cell.dataset.propertyId),
+    activeSort,
+    sortDirection: listSort.sortDirection,
+    onSort: (propertyId, direction, kind) => listSort.onSortByProperty?.(propertyId, direction, kind),
+    onUpdate: (propertyId, changes) => onUpdateViewProperties?.(PAPER_VIEW.LIST, listProperties.map((item) => (
+      item.id === propertyId ? { ...item, ...changes } : item
+    ))),
+    hiddenProperties: listProperties
+      .filter((item) => !item.visible && !(item.id === "star" && container.dataset.libraryView === "archive"))
+      .map((item) => getPaperPropertyDefinition(item.id))
+      .filter(Boolean),
+    onAddColumn: (afterId, addedId) => {
+      const added = { ...listProperties.find((item) => item.id === addedId), visible: true };
+      const rest = listProperties.filter((item) => item.id !== addedId);
+      rest.splice(rest.findIndex((item) => item.id === afterId) + 1, 0, added);
+      onUpdateViewProperties?.(PAPER_VIEW.LIST, rest);
+    }
   });
   return header;
+}
+
+// Label columns can be renamed; built-in columns keep their names.
+function isPaperListColumnRenamable(propertyId) {
+  const definition = getPaperPropertyDefinition(propertyId);
+  return Boolean(definition?.columnId && labelContext?.onRenameLabelColumn);
+}
+
+function startPaperListColumnRename(cell) {
+  const definition = getPaperPropertyDefinition(cell.dataset.propertyId);
+  const label = cell.querySelector(".paper-list-header-label");
+  if (!definition?.columnId || !label || cell.querySelector(".paper-list-header-rename")) return;
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "paper-list-header-rename";
+  input.value = definition.label;
+  input.maxLength = 40;
+  input.dataset.escapeLocal = "true";
+  input.setAttribute("aria-label", "Column name");
+  // Keep presses in the field from starting a column drag.
+  input.addEventListener("pointerdown", (event) => event.stopPropagation());
+  input.addEventListener("dblclick", (event) => event.stopPropagation());
+  let finished = false;
+  const finish = (commit) => {
+    if (finished) return;
+    finished = true;
+    const value = input.value.trim();
+    input.replaceWith(label);
+    if (commit && value && value !== definition.label) {
+      label.textContent = value;
+      Promise.resolve(labelContext?.onRenameLabelColumn?.(definition.columnId, value)).catch((error) => {
+        console.debug("[Paper Toaster] Could not rename the column", error);
+        label.textContent = definition.label;
+      });
+    }
+  };
+  input.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      finish(true);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      finish(false);
+    }
+  });
+  input.addEventListener("blur", () => finish(true));
+  label.replaceWith(input);
+  input.focus();
+  input.select();
 }
 
 function createPaperListResizeHandle(property, { container, listProperties, visibleProperties, onUpdateViewProperties }) {
@@ -1923,10 +1985,10 @@ function createPaperListResizeHandle(property, { container, listProperties, visi
   return handle;
 }
 
-function attachPaperListHeaderReordering(header, { listProperties, onUpdateViewProperties, onOpenColumnMenu }) {
+function attachPaperListHeaderReordering(header, { listProperties, onUpdateViewProperties }) {
   header.addEventListener("pointerdown", (event) => {
     const cell = event.target.closest(".paper-list-header-cell");
-    if (!cell || event.button !== 0 || event.target.closest(".paper-list-resize-handle")) {
+    if (!cell || event.button !== 0 || event.target.closest(".paper-list-resize-handle, .paper-list-header-rename")) {
       return;
     }
     const cells = [...header.querySelectorAll(".paper-list-header-cell")];
@@ -1987,11 +2049,8 @@ function attachPaperListHeaderReordering(header, { listProperties, onUpdateViewP
       window.removeEventListener("pointercancel", handleCancel, true);
       window.removeEventListener("keydown", handleKeydown, true);
       cancelAnimationFrame(frame);
-      if (!drag) {
-        // A press without movement is a click: open the column menu.
-        if (!cancelled) onOpenColumnMenu?.(cell);
-        return;
-      }
+      // A press without movement does nothing: the column menu is on right-click.
+      if (!drag) return;
       paint();
       drag.ghost.remove();
       drag.indicator.remove();
