@@ -70,7 +70,7 @@
 
 .mindmap-empty {
   margin: auto;
-  max-width: 260px;
+  max-width: 200px;
   padding: 24px;
   color: #9a9a9a;
   line-height: 1.5;
@@ -138,7 +138,7 @@
   width: max-content;
   min-width: 60px;
   /* Wide enough for a comfortable line of a quote at this size. */
-  max-width: 260px;
+  max-width: 200px;
   box-sizing: border-box;
   border: 1px solid rgba(82, 82, 82, 0.12);
   border-left: 3px solid var(--card-color, rgba(82, 82, 82, 0.25));
@@ -999,4 +999,68 @@ section.kanban-column.drop-after {
   border-radius: 2px;
   background: rgba(47, 111, 176, 0.1);
   pointer-events: none;
+}
+
+/* Pen strokes drawn on the map canvas: a layer far larger than the map, in
+   map coordinates (see MAP_INK_REACH). It only takes the pointer while the
+   pen is on. */
+.mindmap-panel .pt-ink-layer.mindmap-ink-layer {
+  inset: auto;
+  top: -20000px;
+  left: -20000px;
+  z-index: 8;
+  width: 40000px;
+  height: 40000px;
+}
+
+.mindmap-panel .mindmap-pen-button {
+  position: absolute;
+  top: 5px;
+  right: 36px;
+  z-index: 4;
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(82, 82, 82, 0.1);
+  border-radius: 999px;
+  padding: 0;
+  color: #6f6f6f;
+  background: rgba(248, 248, 248, 0.86);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+}
+
+.mindmap-panel .mindmap-pen-button[hidden] {
+  display: none;
+}
+
+.mindmap-panel .mindmap-pen-button::before {
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  content: "";
+  mask: url("../assets/icons/pen-line.svg") center / contain no-repeat;
+  -webkit-mask: url("../assets/icons/pen-line.svg") center / contain no-repeat;
+}
+
+.mindmap-panel .mindmap-pen-button:hover,
+.mindmap-panel .mindmap-pen-button[aria-pressed="true"] {
+  color: #262626;
+  background: #fff;
+}
+
+.mindmap-panel .mindmap-pen-button[aria-pressed="true"] {
+  border-color: rgba(47, 111, 176, 0.5);
+  color: #2f6fb0;
+}
+
+/* The pen's tools sit at the top of the map while it is on. */
+.mindmap-panel .pt-ink-bar.mindmap-canvas-ink-bar {
+  position: absolute;
+  top: 34px;
+  right: 8px;
+  z-index: 12;
 }

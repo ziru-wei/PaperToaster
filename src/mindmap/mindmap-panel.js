@@ -9,7 +9,7 @@
 
 import { MessageType } from "../shared/messages.js";
 import { TO_READ_PUSHED_KEY } from "../sync/to-read-export.js";
-import { attachInkWriting, createInkBar, createInkSurface, paintStrokes } from "../ink/ink.js";
+import { attachInkWriting, createInkBar, createInkSurface, normalizeStrokes, paintStrokes } from "../ink/ink.js";
 import {
   ANNOTATION_DRAG_TYPE,
   MIND_MAP_SELECTION_KEY,
@@ -89,6 +89,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     // The area card being drawn on with the pen, and the pen's ink and tool.
     inkNodeId: "",
     ink: { ink: "black", width: "thin", tool: "pen" },
+    // Strokes drawn on the map canvas (kept with the paper's map).
+    mapInk: [],
     // Inline editing: what is typed so far, and where the caret goes first.
     editDraft: null,
     editCaret: "end",
@@ -121,7 +123,15 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   const links = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   links.classList.add("mindmap-links");
   const cards = el("div", "mindmap-cards");
-  stage.append(links, cards);
+  // Pen strokes drawn on the map itself, over the cards. The layer is far
+  // larger than any map; its strokes are kept relative to the paper's title,
+  // so they stay beside the cards they were drawn next to.
+  const MAP_INK_REACH = 20000;
+  const mapInkLayer = createInkSurface({
+    viewBox: [-MAP_INK_REACH, -MAP_INK_REACH, MAP_INK_REACH * 2, MAP_INK_REACH * 2],
+    className: "pt-ink-layer mindmap-ink-layer"
+  });
+  stage.append(links, cards, mapInkLayer);
   canvas.append(stage);
 
   const kanban = el("div", "mindmap-kanban");
@@ -140,13 +150,20 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   sectionsButton.title = "Map the sections (after Related Work, before Discussion)";
   sectionsButton.setAttribute("aria-label", "Map the sections");
   sectionsButton.addEventListener("click", () => mapSections());
+  // The pen: draws on the map canvas, like the Reader's pen on a page.
+  const penButton = el("button", "mindmap-pen-button");
+  penButton.type = "button";
+  penButton.title = "Draw on the map";
+  penButton.setAttribute("aria-label", "Draw on the map");
+  penButton.setAttribute("aria-pressed", "false");
+  penButton.addEventListener("click", () => (canvasPen ? stopCanvasPen() : startCanvasPen()));
   const sectionsNotice = el("div", "mindmap-sections-notice");
   sectionsNotice.hidden = true;
   sectionsNotice.setAttribute("role", "status");
   const empty = el("div", "mindmap-empty");
   const dropMark = el("div", "mindmap-drop-mark");
   dropMark.hidden = true;
-  root.append(canvas, kanban, viewSwitch, kanbanOptionsButton, kanbanOptionsMenu, sectionsButton, sectionsNotice, empty, dropMark);
+  root.append(canvas, kanban, viewSwitch, kanbanOptionsButton, kanbanOptionsMenu, sectionsButton, penButton, sectionsNotice, empty, dropMark);
 
   function renderKanbanOptions() {
     const options = [
@@ -222,6 +239,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     state.loaded = true;
     state.annotations = new Map(notes.annotations.map((annotation) => [annotation.id, annotation]));
     state.rootTitle = notes.map?.rootTitle || "";
+    state.mapInk = normalizeStrokes(notes.map?.ink);
     state.columnNotes = notes.map?.columnNotes && typeof notes.map.columnNotes === "object" ? notes.map.columnNotes : {};
     const areaIds = notes.annotations.filter((annotation) => annotation.kind === "area").map((annotation) => annotation.id);
     state.images = areaIds.length ? await getAnnotationImages(areaIds) : new Map();
@@ -756,7 +774,67 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   let inkSession = null;
 
+  // ---- The pen on the map canvas
+  let canvasPen = null;
+
+  function paintMapInk() {
+    const rootBox = state.layout?.boxes.get(ROOT_ID);
+    mapInkLayer.inkGroup.setAttribute("transform", rootBox ? `translate(${rootBox.x} ${rootBox.y})` : "");
+    paintStrokes(mapInkLayer.inkGroup, state.mapInk);
+  }
+
+  async function saveMapInk(strokes) {
+    state.mapInk = normalizeStrokes(strokes);
+    paintMapInk();
+    if (!state.documentKey) return;
+    try {
+      await saveMindMap(state.documentKey, { ink: state.mapInk });
+    } catch (error) {
+      onError?.(error);
+    }
+  }
+
+  function startCanvasPen() {
+    if (canvasPen || state.view !== "map") return;
+    stopMapInk();
+    hideContextMenu();
+    const history = [];
+    const detach = attachInkWriting(mapInkLayer, {
+      getStrokes: () => state.mapInk,
+      getTool: () => state.ink.tool,
+      getInk: () => state.ink.ink,
+      getWidth: () => state.ink.width,
+      onChange: (strokes) => {
+        history.push(state.mapInk);
+        void saveMapInk(strokes);
+      }
+    });
+    const bar = createInkBar({
+      state: state.ink,
+      iconBase: "../assets/icons/",
+      className: "pt-ink-bar mindmap-canvas-ink-bar",
+      onAction: (action) => {
+        if (action === "done") stopCanvasPen();
+        else if (action === "undo" && history.length) void saveMapInk(history.pop());
+      }
+    });
+    root.append(bar);
+    canvasPen = { detach, bar };
+    root.classList.add("canvas-pen");
+    penButton.setAttribute("aria-pressed", "true");
+  }
+
+  function stopCanvasPen() {
+    if (!canvasPen) return;
+    canvasPen.detach();
+    canvasPen.bar.remove();
+    canvasPen = null;
+    root.classList.remove("canvas-pen");
+    penButton.setAttribute("aria-pressed", "false");
+  }
+
   function startMapInk(nodeId) {
+    stopCanvasPen();
     stopMapInk();
     state.inkNodeId = nodeId;
     render();
@@ -1031,6 +1109,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     stage.style.width = `${width}px`;
     stage.style.height = `${height}px`;
     state.layout = { boxes, offsets, width, height };
+    paintMapInk();
     // Centered once, after the paper's cards have loaded.
     if (!state.centered && state.loaded && canvas.clientHeight) {
       const rootBox = boxes.get(ROOT_ID);
@@ -1215,6 +1294,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     kanbanOptionsButton.hidden = blocked || state.view !== "kanban";
     if (kanbanOptionsButton.hidden) kanbanOptionsMenu.hidden = true;
     sectionsButton.hidden = blocked || state.view !== "map";
+    penButton.hidden = blocked || state.view !== "map";
+    if (penButton.hidden && canvasPen) stopCanvasPen();
     if (sectionsButton.hidden) sectionsNotice.hidden = true;
     mapTab.setAttribute("aria-selected", String(state.view === "map"));
     kanbanTab.setAttribute("aria-selected", String(state.view === "kanban"));
@@ -2078,6 +2159,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     } else if (event.key === "Escape") {
       hideContextMenu();
       stopMapInk();
+      stopCanvasPen();
       selectLink("");
     } else if (event.key === " ") {
       // Held, space turns a drag into panning; tapped, it folds the card
@@ -2175,6 +2257,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       state.title = document?.title || "";
       state.inLibrary = Boolean(document?.inLibrary);
       if (changed) {
+        stopCanvasPen();
+        state.mapInk = [];
         state.nodes = [];
         state.annotations = new Map();
         state.images = new Map();

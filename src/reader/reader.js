@@ -925,8 +925,43 @@ function getRangeRects(range) {
     return parts ? { pageNumber, bounds: div.getBoundingClientRect(), clientLeft: div.clientLeft, clientTop: div.clientTop, viewport: parts.viewport } : null;
   }).filter(Boolean);
   const rects = mergeLineRects(clientRectsToPageRects([...range.getClientRects()], pages));
-  const text = range.toString().replace(/\s+/g, " ").trim();
+  const text = getRangeText(range);
   return rects.length && text ? { rects, text } : null;
+}
+
+// A range's text with a space where it crosses to a new line. The PDF's text
+// layer puts each line in its own spans with no space between them, so
+// range.toString() glues the last word of a line to the first of the next.
+// A line ending in a hyphen is joined as it is.
+function getRangeText(range) {
+  const rootNode = range.commonAncestorContainer;
+  const walker = document.createTreeWalker(rootNode.nodeType === Node.TEXT_NODE ? rootNode.parentNode : rootNode, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let text = "";
+  let lastRect = null;
+  let lineBreak = false;
+  for (let node = walker.currentNode; node; node = walker.nextNode()) {
+    if (!range.intersectsNode(node)) continue;
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.tagName === "BR") lineBreak = true;
+      continue;
+    }
+    const start = node === range.startContainer ? range.startOffset : 0;
+    const end = node === range.endContainer ? range.endOffset : node.length;
+    const piece = node.data.slice(start, end);
+    if (!piece) continue;
+    const part = document.createRange();
+    part.setStart(node, start);
+    part.setEnd(node, end);
+    const rect = part.getBoundingClientRect();
+    // A new line: past a <br>, or the piece sits on another line than the
+    // last one (below it, or at the top of the next column).
+    const newLine = lineBreak || (lastRect && rect.height && Math.abs(rect.top - lastRect.top) > Math.min(rect.height, lastRect.height) * 0.6);
+    if (newLine && text && !/\s$/.test(text) && !/^\s/.test(piece) && !/-$/.test(text)) text += " ";
+    text += piece;
+    if (rect.height) lastRect = rect;
+    lineBreak = false;
+  }
+  return (text || range.toString()).replace(/\s+/g, " ").trim();
 }
 
 // A highlight in one of the four colors, or (style "underline") a red underline.
