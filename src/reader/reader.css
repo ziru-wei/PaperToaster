@@ -6,6 +6,8 @@
   --hl-green: #6fd66b;
   --hl-cyan: #35d0e6;
   --hl-gray: #9a9a9a;
+  --hl-purple: #7c3aed;
+  --hl-lavender: #c4b5fd;
   --hl-red: #e5484d;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
@@ -128,6 +130,8 @@ body {
 .reader-color[data-color="green"] { --color: var(--hl-green); }
 .reader-color[data-color="cyan"] { --color: var(--hl-cyan); }
 .reader-color[data-color="gray"] { --color: var(--hl-gray); }
+.reader-color[data-color="purple"] { --color: var(--hl-purple); }
+.reader-color[data-color="lavender"] { --color: var(--hl-lavender); }
 
 /* The red underline tool, beside the highlight colors. */
 .reader-underline {
@@ -327,6 +331,8 @@ body.outline-open .reader-viewer-container {
 .pt-rect[data-color="green"] { --color: var(--hl-green); }
 .pt-rect[data-color="cyan"] { --color: var(--hl-cyan); }
 .pt-rect[data-color="gray"] { --color: var(--hl-gray); }
+.pt-rect[data-color="purple"] { --color: var(--hl-purple); }
+.pt-rect[data-color="lavender"] { --color: var(--hl-lavender); }
 
 .pt-rect[data-style="fill"] {
   border-radius: 2px;
@@ -355,6 +361,8 @@ body.outline-open .reader-viewer-container {
 .pt-bracket[data-color="green"], .pt-handle[data-color="green"] { --mark: #2e9e3b; }
 .pt-bracket[data-color="cyan"], .pt-handle[data-color="cyan"] { --mark: #1597ad; }
 .pt-bracket[data-color="gray"], .pt-handle[data-color="gray"] { --mark: #6f6f6f; }
+.pt-bracket[data-color="purple"], .pt-handle[data-color="purple"] { --mark: #5b21b6; }
+.pt-bracket[data-color="lavender"], .pt-handle[data-color="lavender"] { --mark: #8b5cf6; }
 .pt-bracket[data-color="red"], .pt-handle[data-color="red"] { --mark: #e5484d; }
 
 .pt-bracket {
@@ -510,6 +518,8 @@ body.area-mode .textLayer {
 .pt-comment[data-color="green"] { --sticky: #dff5d6; }
 .pt-comment[data-color="cyan"] { --sticky: #d6f3f8; }
 .pt-comment[data-color="gray"] { --sticky: #ececec; }
+.pt-comment[data-color="purple"] { --sticky: #ece2fd; }
+.pt-comment[data-color="lavender"] { --sticky: #f4f0ff; }
 .pt-comment[data-color="red"] { --sticky: #fde0df; }
 
 .pt-comment-text {

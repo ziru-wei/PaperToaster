@@ -454,8 +454,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     if (text) sectionsNoticeTimer = setTimeout(() => { sectionsNotice.hidden = true; }, 6000);
   }
 
-  // Highlights each main section heading in cyan and each subsection heading in
-  // gray, as if done by hand in the Reader, and puts them in the map: sections
+  // Highlights each main section heading in purple and each subsection heading in
+  // lavender, as if done by hand in the Reader, and puts them in the map: sections
   // under the paper's title, subsections under their section. One undo step.
   async function mapSections() {
     if (!state.inLibrary || !state.documentKey || sectionsButton.disabled) return;
@@ -483,6 +483,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const parts = [`${counts.sections} sections, ${counts.subsections} subsections (${range})`];
       if (selection.startFallback) parts.push("no Related Work, so started after the Introduction");
       if (counts.existing) parts.push(`${counts.added} added, ${counts.existing} already in the map`);
+      if (counts.recolored) parts.push(`${counts.recolored} heading${counts.recolored === 1 ? "" : "s"} recolored to purple`);
       if (counts.highlighted) parts.push(`${counts.highlighted} heading${counts.highlighted === 1 ? "" : "s"} highlighted`);
       if (counts.notFound.length) parts.push(`not found in the PDF text (plain cards): ${counts.notFound.join(", ")}`);
       showSectionsNotice(parts.join(" · "));
@@ -846,7 +847,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   // The Reader's highlight colors (reader.css --hl-*).
-  const AREA_HIGHLIGHT_FILLS = { yellow: "#ffd60a", green: "#6fd66b", cyan: "#35d0e6", gray: "#9a9a9a" };
+  const AREA_HIGHLIGHT_FILLS = { yellow: "#ffd60a", green: "#6fd66b", cyan: "#35d0e6", gray: "#9a9a9a", purple: "#7c3aed", lavender: "#c4b5fd" };
   const AREA_UNDERLINE = "#e5484d";
 
   function createAreaHighlights(area) {

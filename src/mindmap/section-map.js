@@ -1,6 +1,6 @@
 // "Map the sections": one click puts a paper's main sections and their
 // subsections into its mind map, as if the person had highlighted each heading
-// in the PDF by hand: section headings in cyan, subsection headings in gray,
+// in the PDF by hand: section headings in purple, subsection headings in lavender,
 // sections under the paper's title and subsections under their section.
 //
 // The main sections are the ones after Related Work and before Discussion
@@ -9,8 +9,11 @@
 
 import { createNodeAt, createRecordId } from "./mindmap-model.js";
 
-export const SECTION_COLOR = "cyan";
-export const SUBSECTION_COLOR = "gray";
+export const SECTION_COLOR = "purple";
+export const SUBSECTION_COLOR = "lavender";
+// What the button used before purple and lavender existed: its headings still
+// in these colors are moved to the new ones on the next run.
+const LEGACY_COLORS = { [SECTION_COLOR]: "cyan", [SUBSECTION_COLOR]: "gray" };
 
 // Leading numbering on a heading: "3", "3.1", "3.1.", "III.", "A.", "A.1".
 const NUMBERING = /^\s*(?:(?:\d+|[ivxlc]+|[a-z])(?:\.\d+)*\.?|§\s*\d+(?:\.\d+)*)\s+(?=\S)/i;
@@ -386,6 +389,8 @@ function sameHeading(annotation, page, text) {
 //   or a plain card with the heading's text, is taken over instead of doubled.
 // - Missing sections and subsections are added: sections at the end of the
 //   title's children, subsections at the end of their section's.
+// - Its headings still in the old cyan (sections) or gray (subsections) turn
+//   purple or lavender; a heading the person recolored keeps its color.
 // Resolves to { putAnnotations, putNodes, counts }.
 export function buildSectionCards({ documentKey, sections, nodes = [], annotations = [], now = Date.now() }) {
   let allNodes = [...nodes];
@@ -393,7 +398,7 @@ export function buildSectionCards({ documentKey, sections, nodes = [], annotatio
   const annotationIds = new Set(allAnnotations.map((annotation) => annotation.id));
   const putAnnotations = [];
   const putNodes = [];
-  const counts = { sections: 0, subsections: 0, highlighted: 0, notFound: [], existing: 0, added: 0 };
+  const counts = { sections: 0, subsections: 0, highlighted: 0, notFound: [], existing: 0, added: 0, recolored: 0 };
 
   const save = (node) => {
     allNodes = allNodes.some((item) => item.id === node.id)
@@ -444,6 +449,14 @@ export function buildSectionCards({ documentKey, sections, nodes = [], annotatio
     // 1. A card this made before.
     const own = allNodes.find((node) => node.sectionKey === sectionKey);
     if (own) {
+      const ownAnnotation = hasHighlight(own) ? allAnnotations.find((annotation) => annotation.id === own.annotationId) : null;
+      if (ownAnnotation && ownAnnotation.color === LEGACY_COLORS[color]) {
+        const recolored = { ...ownAnnotation, color, updatedAt: now };
+        allAnnotations.splice(allAnnotations.indexOf(ownAnnotation), 1, recolored);
+        putAnnotations.push(recolored);
+        counts.recolored += 1;
+        if (own.color === LEGACY_COLORS[color]) save({ ...own, color, updatedAt: now });
+      }
       if (hasHighlight(own) || !heading.found) {
         counts.existing += 1;
         if (!heading.found) counts.notFound.push(text);

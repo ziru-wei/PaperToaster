@@ -9,6 +9,7 @@ import * as pdfjsLib from "../../vendor/pdfjs/pdf.mjs";
 import { MessageType } from "../shared/messages.js";
 import { attachSplitScreenMenu } from "../components/split-screen-menu.js";
 import { attachCitationPreviews } from "./citation-popover.js";
+import { getLineJoins, getPageWords, respaceText } from "./line-spacing.js";
 import {
   getDocumentMemoryKey,
   getLocalPdfHashFromUrl,
@@ -209,6 +210,7 @@ async function start() {
   renderOutline();
   await reloadAnnotations();
   ensureAreaImages();
+  void repairLineSpacing();
   chrome.runtime.sendMessage({ type: MessageType.READER_READY, documentKey, sourceUrl: sourceUrl || location.href }).catch(() => {});
 }
 
@@ -887,6 +889,34 @@ async function reloadAnnotations() {
   drawAllAnnotations();
 }
 
+// Highlights saved with words glued at line ends ("howresearchers") get
+// their spaces back from the PDF's own line ends, once per highlight.
+async function repairLineSpacing() {
+  const pdf = state.pdf;
+  const pending = state.annotations.filter((item) => item.kind === "text" && item.text && !item.textSpaced);
+  if (!pdf || !pending.length) return;
+  const changed = [];
+  for (const page of new Set(pending.map((item) => item.page))) {
+    if (!(page >= 1 && page <= pdf.numPages)) continue;
+    let items;
+    try {
+      items = (await (await pdf.getPage(page)).getTextContent()).items;
+    } catch {
+      continue;
+    }
+    const joins = getLineJoins(items);
+    const words = getPageWords(items);
+    for (const annotation of pending.filter((item) => item.page === page)) {
+      const text = respaceText(annotation.text, joins, words);
+      changed.push({ ...annotation, text, textSpaced: true });
+    }
+  }
+  if (state.pdf !== pdf || !changed.length) return;
+  await writeReaderNotes({ putAnnotations: changed });
+  await reloadAnnotations();
+  if (changed.some((item, index) => item.text !== pending.find((before) => before.id === item.id)?.text)) notifyNotesChanged();
+}
+
 function notifyNotesChanged() {
   chrome.runtime.sendMessage({ type: MessageType.READER_NOTES_CHANGED, documentKey, source: "reader" }).catch(() => {});
 }
@@ -988,7 +1018,7 @@ async function annotateSelection({ color = state.color, style = "fill" } = {}) {
   }
   window.getSelection()?.removeAllRanges();
   hidePopovers();
-  await addAnnotation({ kind: "text", page: selected.rects[0].page, rects: selected.rects, text: selected.text, color, style });
+  await addAnnotation({ kind: "text", page: selected.rects[0].page, rects: selected.rects, text: selected.text, textSpaced: true, color, style });
 }
 
 // ---------------------------------------------------------------- selection toolbar
