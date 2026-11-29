@@ -7,6 +7,7 @@ import {
   locateHeading,
   selectMainSections
 } from "../src/mindmap/section-map.js";
+import { createNodeAt } from "../src/mindmap/mindmap-model.js";
 
 const outline = (rows) => rows.map(([depth, title, page = 1]) => ({ depth, title, page }));
 const titles = (sections) => sections.map((section) => [section.title, section.children.map((child) => child.title)]);
@@ -123,4 +124,43 @@ test("run-in headings, outline titles that differ near the end, and wraps beside
 
   // A word inside body text is not a heading, even loosely.
   assert.equal(locateHeading([item("as the participants said in the study,", 54, 500)], "Participants"), null);
+});
+
+test("running again updates the edited map in place", () => {
+  const found = (text) => ({ text, rects: [{ page: 2, x1: 0, y1: 0, x2: 10, y2: 10 }] });
+  const first = buildSectionCards({ documentKey: "doc", sections: [
+    { title: "3 System", page: 2, found: found("3 System"), children: [{ title: "3.1 Parts", page: 2, found: null }] }
+  ] });
+  let nodes = first.putNodes;
+  const annotations = first.putAnnotations;
+  const [system, parts] = nodes;
+  assert.equal(parts.text, "3.1 Parts");
+  // The person renames and moves the section, and adds a card under the plain subsection.
+  const userCard = createNodeAt(nodes, { documentKey: "doc", parentId: parts.id, text: "my note" });
+  const other = createNodeAt(nodes, { documentKey: "doc", parentId: "", text: "elsewhere" });
+  nodes = [...nodes.map((node) => (node.id === system.id ? { ...node, text: "Renamed", parentId: other.id } : node)), userCard, other];
+
+  // Now the subsection is found, and the paper gained a section.
+  const again = buildSectionCards({ documentKey: "doc", nodes, annotations, sections: [
+    { title: "3 System", page: 2, found: found("3 System"), children: [{ title: "3.1 Parts", page: 2, found: found("3.1 Parts") }] },
+    { title: "4 Study", page: 3, found: null, children: [] }
+  ] });
+  const byId = new Map(again.putNodes.map((node) => [node.id, node]));
+  assert.equal(byId.has(system.id), false, "the moved, renamed section is left alone");
+  const upgraded = byId.get(parts.id);
+  assert.ok(upgraded.annotationId, "the plain subsection got its highlight");
+  assert.equal(upgraded.text, "");
+  assert.equal(upgraded.parentId, system.id);
+  assert.equal(byId.has(userCard.id), false);
+  assert.equal(again.putAnnotations.length, 1);
+  const added = again.putNodes.filter((node) => !nodes.some((item) => item.id === node.id));
+  assert.deepEqual(added.map((node) => [node.text, node.parentId]), [["4 Study", ""]]);
+
+  // Cards from before sectionKey existed are taken over, not doubled.
+  const legacy = nodes.map(({ sectionKey, ...node }) => node);
+  const third = buildSectionCards({ documentKey: "doc", nodes: legacy, annotations, sections: [
+    { title: "3 System", page: 2, found: found("3 System"), children: [] }
+  ] });
+  assert.equal(third.putAnnotations.length, 0);
+  assert.ok(third.putNodes.every((node) => legacy.some((item) => item.id === node.id)));
 });

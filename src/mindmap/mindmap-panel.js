@@ -404,8 +404,9 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const range = `${selection.start || "the start"} → ${selection.end || "the end"}`;
       const parts = [`${counts.sections} sections, ${counts.subsections} subsections (${range})`];
       if (selection.startFallback) parts.push("no Related Work, so started after the Introduction");
-      if (counts.existing) parts.push(`${counts.existing} already in the map`);
-      if (counts.notFound.length) parts.push(`${counts.notFound.length} heading${counts.notFound.length === 1 ? "" : "s"} not found in the PDF text, added as plain cards`);
+      if (counts.existing) parts.push(`${counts.added} added, ${counts.existing} already in the map`);
+      if (counts.highlighted) parts.push(`${counts.highlighted} heading${counts.highlighted === 1 ? "" : "s"} highlighted`);
+      if (counts.notFound.length) parts.push(`not found in the PDF text (plain cards): ${counts.notFound.join(", ")}`);
       showSectionsNotice(parts.join(" · "));
     } catch (error) {
       showSectionsNotice(error?.message || "Could not map the sections.");

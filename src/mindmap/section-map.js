@@ -283,66 +283,126 @@ function sameHeading(annotation, page, text) {
 }
 
 // `sections`: from selectMainSections, each heading (and child) with
-// `found: { text, rects } | null` from locateHeading. A heading already
-// highlighted (same page, same text) keeps its highlight and card.
+// `found: { text, rects } | null` from locateHeading.
+//
+// Running it again on a map the person has since edited updates it in place:
+// - Cards it made carry a `sectionKey` (the heading, under its section's), so
+//   they are found again wherever the person moved them, whatever they renamed
+//   them to or recolored their highlight to. Nothing is moved or deleted, and
+//   cards the person added (under a section or anywhere) are left alone.
+// - A card that was plain because its heading was not found in the PDF text
+//   gets its highlight now if the heading is found; its children stay.
+// - A heading the person already highlighted by hand (same page, same text),
+//   or a plain card with the heading's text, is taken over instead of doubled.
+// - Missing sections and subsections are added: sections at the end of the
+//   title's children, subsections at the end of their section's.
 // Resolves to { putAnnotations, putNodes, counts }.
 export function buildSectionCards({ documentKey, sections, nodes = [], annotations = [], now = Date.now() }) {
   let allNodes = [...nodes];
   const allAnnotations = [...annotations];
+  const annotationIds = new Set(allAnnotations.map((annotation) => annotation.id));
   const putAnnotations = [];
   const putNodes = [];
-  const counts = { sections: 0, subsections: 0, highlighted: 0, notFound: [], existing: 0 };
+  const counts = { sections: 0, subsections: 0, highlighted: 0, notFound: [], existing: 0, added: 0 };
 
-  const place = (heading, parentId, color) => {
-    const page = heading.found?.rects[0]?.page || heading.page || 1;
-    const text = heading.found?.text || String(heading.title || "").trim();
-    if (heading.found) {
-      const existing = allAnnotations.find((annotation) => sameHeading(annotation, page, text));
-      if (existing) {
-        const node = allNodes.find((item) => item.annotationId === existing.id);
-        counts.existing += 1;
-        if (node) return node.id;
-        const created = createNodeAt(allNodes, { documentKey, parentId, annotationId: existing.id, now });
-        allNodes = [...allNodes, created];
-        putNodes.push(created);
-        return created.id;
-      }
-      const annotation = {
-        id: createRecordId("ann"),
-        documentKey,
-        kind: "text",
-        page,
-        rects: heading.found.rects,
-        text,
-        color,
-        style: "fill",
-        createdAt: now,
-        updatedAt: now
-      };
-      allAnnotations.push(annotation);
-      putAnnotations.push(annotation);
-      counts.highlighted += 1;
-      const node = createNodeAt(allNodes, { documentKey, parentId, annotationId: annotation.id, now });
-      allNodes = [...allNodes, node];
-      putNodes.push(node);
-      return node.id;
-    }
-    // Not found on the page: still a card (typed), so the structure is whole.
-    counts.notFound.push(text);
-    const existingCard = allNodes.find((item) => !item.annotationId && (item.parentId || "") === (parentId || "")
-      && normalizeHeadingText(item.text) === normalizeHeadingText(text));
-    if (existingCard) return existingCard.id;
-    const node = createNodeAt(allNodes, { documentKey, parentId, text, now });
-    allNodes = [...allNodes, node];
-    putNodes.push(node);
+  const save = (node) => {
+    allNodes = allNodes.some((item) => item.id === node.id)
+      ? allNodes.map((item) => (item.id === node.id ? node : item))
+      : [...allNodes, node];
+    const index = putNodes.findIndex((item) => item.id === node.id);
+    if (index >= 0) putNodes[index] = node;
+    else putNodes.push(node);
     return node.id;
   };
 
+  const highlight = (heading, page, text, color) => {
+    const annotation = {
+      id: createRecordId("ann"),
+      documentKey,
+      kind: "text",
+      page,
+      rects: heading.found.rects,
+      text,
+      color,
+      style: "fill",
+      createdAt: now,
+      updatedAt: now
+    };
+    allAnnotations.push(annotation);
+    annotationIds.add(annotation.id);
+    putAnnotations.push(annotation);
+    counts.highlighted += 1;
+    return annotation;
+  };
+
+  // A card without a (live) highlight gets one; its own text stays only if the person changed it.
+  const upgrade = (node, annotation, text, sectionKey) => save({
+    ...node,
+    annotationId: annotation.id,
+    text: normalizeHeadingText(stripNumbering(node.text)) === normalizeHeadingText(stripNumbering(text)) ? "" : node.text,
+    sectionKey,
+    updatedAt: now
+  });
+
+  const place = (heading, parentId, color, sectionKey) => {
+    const page = heading.found?.rects[0]?.page || heading.page || 1;
+    const text = heading.found?.text || String(heading.title || "").trim();
+    const textKey = normalizeHeadingText(stripNumbering(text));
+    const titleKey = normalizeHeadingText(stripNumbering(heading.title));
+    const hasHighlight = (node) => Boolean(node.annotationId) && annotationIds.has(node.annotationId);
+
+    // 1. A card this made before.
+    const own = allNodes.find((node) => node.sectionKey === sectionKey);
+    if (own) {
+      if (hasHighlight(own) || !heading.found) {
+        counts.existing += 1;
+        if (!heading.found) counts.notFound.push(text);
+        return own.id;
+      }
+      return upgrade(own, highlight(heading, page, text, color), text, sectionKey);
+    }
+
+    if (heading.found) {
+      // 2. The heading highlighted by hand.
+      const existing = allAnnotations.find((annotation) => sameHeading(annotation, page, text));
+      if (existing) {
+        counts.existing += 1;
+        const node = allNodes.find((item) => item.annotationId === existing.id);
+        if (node) return save({ ...node, sectionKey, updatedAt: now });
+        counts.added += 1;
+        return save({ ...createNodeAt(allNodes, { documentKey, parentId, annotationId: existing.id, now }), sectionKey });
+      }
+    }
+
+    // 3. A plain card with the heading's text (say, from an earlier run that could not find it).
+    const plain = allNodes.find((node) => !hasHighlight(node) && !node.sectionKey
+      && [textKey, titleKey].includes(normalizeHeadingText(stripNumbering(node.text))));
+    if (plain) {
+      counts.existing += 1;
+      if (!heading.found) {
+        counts.notFound.push(text);
+        return save({ ...plain, sectionKey, updatedAt: now });
+      }
+      return upgrade(plain, highlight(heading, page, text, color), text, sectionKey);
+    }
+
+    // 4. New.
+    counts.added += 1;
+    if (heading.found) {
+      const annotation = highlight(heading, page, text, color);
+      return save({ ...createNodeAt(allNodes, { documentKey, parentId, annotationId: annotation.id, now }), sectionKey });
+    }
+    // Not found on the page: still a card (typed), so the structure is whole.
+    counts.notFound.push(text);
+    return save({ ...createNodeAt(allNodes, { documentKey, parentId, text, now }), sectionKey });
+  };
+
   for (const section of sections) {
-    const sectionId = place(section, "", SECTION_COLOR);
+    const key = normalizeHeadingText(stripNumbering(section.title));
+    const sectionId = place(section, "", SECTION_COLOR, `section:${key}`);
     counts.sections += 1;
     for (const child of section.children || []) {
-      place(child, sectionId, SUBSECTION_COLOR);
+      place(child, sectionId, SUBSECTION_COLOR, `section:${key}/${normalizeHeadingText(stripNumbering(child.title))}`);
       counts.subsections += 1;
     }
   }
