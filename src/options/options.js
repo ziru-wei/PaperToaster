@@ -189,6 +189,7 @@ async function loadParsingSettings() {
   try {
     const settings = await getParsingSettings();
     elements.autoParse.checked = settings.autoParse;
+    elements.readerTakeover.checked = settings.readerTakeover;
     setParsingStatus("✓ Auto saved");
   } catch (error) {
     setParsingStatus(error.message || String(error), true);
@@ -235,7 +236,6 @@ async function saveAutoParseSetting() {
       readerTakeover: elements.readerTakeover.checked
     });
     elements.autoParse.checked = settings.autoParse;
-    elements.readerTakeover.checked = settings.readerTakeover;
     elements.readerTakeover.checked = settings.readerTakeover;
     setParsingStatus("✓ Auto saved");
   } catch (error) {
