@@ -15,6 +15,7 @@ import {
   MIND_MAP_SELECTION_KEY,
   FLOATING_KEY,
   HIGHLIGHT_COLORS,
+  getColorLabel,
   collectDeletion,
   createFloatingNode,
   createNodeAt,
@@ -79,6 +80,10 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     pushed: new Set(),
     // A note node at the top of each Kanban column, kept with the paper's map.
     columnNotes: {},
+    // This paper's own names for the highlight colors (see getColorLabel).
+    colorLabels: {},
+    // The kanban column whose name is being edited.
+    columnNameEditingId: "",
     // The column whose note is being written.
     noteEditingId: "",
     selected: new Set(),
@@ -251,6 +256,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     state.rootTitle = notes.map?.rootTitle || "";
     state.mapInk = normalizeStrokes(notes.map?.ink);
     state.columnNotes = notes.map?.columnNotes && typeof notes.map.columnNotes === "object" ? notes.map.columnNotes : {};
+    state.colorLabels = notes.map?.colorLabels && typeof notes.map.colorLabels === "object" ? notes.map.colorLabels : {};
     state.shortNote = state.inLibrary ? await getLibraryPaperShortNote(documentKey).catch(() => state.shortNote) : "";
     if (documentKey !== state.documentKey) return;
     const areaIds = notes.annotations.filter((annotation) => annotation.kind === "area").map((annotation) => annotation.id);
@@ -1012,7 +1018,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   // The Reader's highlight colors (reader.css --hl-*).
-  const AREA_HIGHLIGHT_FILLS = { yellow: "#ffd60a", green: "#6fd66b", cyan: "#35d0e6", gray: "#9a9a9a", purple: "#7c3aed", lavender: "#c4b5fd" };
+  const AREA_HIGHLIGHT_FILLS = { yellow: "#ffd000", green: "#22cc55", cyan: "#00c2ee", gray: "#c9c9c9", purple: "#7c3aed", lavender: "#c4b5fd" };
   const AREA_UNDERLINE = "#e5484d";
 
   function createAreaHighlights(area) {
@@ -1766,7 +1772,22 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const heading = el("h3", "kanban-heading");
       heading.draggable = true;
       const name = el("span", "kanban-heading-name");
-      name.textContent = column.label;
+      // A color column goes by what the color means in this paper; double-click to rename it.
+      const label = getColorLabel(column.id, state.colorLabels);
+      name.textContent = label;
+      if (column.id !== "underline") {
+        name.dataset.renameColumn = column.id;
+        if (state.columnNameEditingId === column.id) {
+          heading.draggable = false;
+          makeInlineEditable(name, {
+            key: `column-name:${column.id}`,
+            value: label,
+            placeholder: getColorLabel(column.id),
+            multiline: false,
+            onFinish: (save, value) => renameColor(column.id, value, save)
+          });
+        }
+      }
       const count = el("span", "kanban-heading-count");
       count.textContent = String(items.length);
       heading.append(name, count);
@@ -1776,6 +1797,22 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       section.append(heading, createColumnNote(column.id), list);
       return section;
     }));
+  }
+
+  // Renames a highlight color for this paper only; an empty name (or the
+  // default one) goes back to the default.
+  async function renameColor(color, value, save) {
+    if (state.columnNameEditingId !== color) return;
+    state.columnNameEditingId = "";
+    const name = String(value || "").replace(/\s+/g, " ").trim();
+    const labels = { ...state.colorLabels };
+    if (!name || name === getColorLabel(color)) delete labels[color];
+    else labels[color] = name;
+    if (save && JSON.stringify(labels) !== JSON.stringify(state.colorLabels) && state.documentKey) {
+      state.colorLabels = labels;
+      await saveMindMap(state.documentKey, { colorLabels: labels }).catch((error) => onError?.(error));
+    }
+    render();
   }
 
   function createKanbanItem(annotation, inMap, node = null) {
@@ -1872,7 +1909,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     if (state.view === "map") renderMap();
     else renderKanban();
     renderSelection();
-    if (state.view === "map") focusInlineEdit();
+    focusInlineEdit();
     if (state.view === "map") attachMapInk();
     else if (state.inkNodeId) stopMapInk();
   }
@@ -1946,6 +1983,15 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   // Kanban columns reorder by dragging their headings.
   let draggedColumnId = "";
+  kanban.addEventListener("dblclick", (event) => {
+    const name = event.target.closest?.("[data-rename-column]");
+    if (!name || state.columnNameEditingId) return;
+    event.preventDefault();
+    state.columnNameEditingId = name.dataset.renameColumn;
+    state.editCaret = "all";
+    render();
+  });
+
   kanban.addEventListener("dragstart", (event) => {
     const heading = event.target.closest?.(".kanban-heading");
     if (!heading) return;
@@ -2187,6 +2233,25 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     return HIGHLIGHT_COLORS.includes(node?.color) ? node.color : "none";
   }
 
+  // A short message at the bottom of the panel, like the Library's notices.
+  let toast = null;
+  let toastTimer = 0;
+  function showToast(text) {
+    if (!toast) {
+      toast = el("div", "mindmap-toast");
+      toast.setAttribute("role", "status");
+      root.append(toast);
+    }
+    toast.textContent = text;
+    toast.classList.remove("hiding");
+    toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toast.classList.add("hiding");
+      toastTimer = setTimeout(() => { toast.hidden = true; }, 200);
+    }, 2600);
+  }
+
   // ⌥⌘C copies a card's look (color, light background or not, dark or light,
   // handwritten or regular font); ⌘V pastes it onto the selected cards.
   let copiedFormat = null;
@@ -2201,6 +2266,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       handwritten: !node.annotationId && Boolean(node.handwritten)
     };
     const card = cards.querySelector(`.mindmap-card[data-node-id="${CSS.escape(node.id)}"]`);
+    const paste = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘V" : "Ctrl+V";
+    showToast(`Style copied. Select cards and press ${paste} to paste it.`);
     card?.classList.add("format-copied");
     setTimeout(() => card?.classList.remove("format-copied"), 600);
   }
@@ -2303,6 +2370,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       .map((id) => state.nodes.find((item) => item.id === id)).filter(Boolean);
     const currentColor = getCardColor(node);
     const swatches = el("div", "mindmap-context-swatches");
+    const colorName = el("div", "mindmap-context-color-name");
+    colorName.textContent = getColorLabel(currentColor, state.colorLabels);
     swatches.setAttribute("role", "group");
     swatches.setAttribute("aria-label", "Card color");
     // An underline is always red; a typed card can also have no color.
@@ -2311,7 +2380,10 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const swatch = el("button", "mindmap-context-swatch");
       swatch.type = "button";
       swatch.dataset.color = color;
-      swatch.setAttribute("aria-label", color === "none" ? "No color" : `${color[0].toUpperCase()}${color.slice(1)}`);
+      swatch.setAttribute("aria-label", getColorLabel(color, state.colorLabels));
+      // The name under the swatches says what the color pointed at means.
+      swatch.addEventListener("pointerenter", () => { colorName.textContent = getColorLabel(color, state.colorLabels); });
+      swatch.addEventListener("pointerleave", () => { colorName.textContent = getColorLabel(currentColor, state.colorLabels); });
       const active = currentColor === color;
       swatch.classList.toggle("active", active);
       swatch.setAttribute("aria-pressed", String(active));
@@ -2341,7 +2413,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       });
       styles.append(option);
     }
-    const menuHead = colorChoices.length ? [swatches, styles] : [styles];
+    const menuHead = colorChoices.length ? [swatches, colorName, styles] : [styles];
     openContextMenu([...menuHead, el("div", "mindmap-context-separator")], groups, clientX, clientY);
   }
 
