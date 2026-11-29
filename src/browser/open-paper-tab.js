@@ -2,7 +2,9 @@ import {
   getDocumentMemoryKey,
   getLocalPdfHashFromUrl,
   getLocalPdfViewerUrl,
-  normalizeDocumentUrl
+  isReaderUrl,
+  normalizeDocumentUrl,
+  unwrapReaderUrl
 } from "../storage/document-key.js";
 import { getTabTargetWindowId } from "../shared/side-panel-window.js";
 
@@ -39,8 +41,12 @@ export async function openExtensionPageInExistingTab(url) {
   }
 
   const tabs = await chrome.tabs.query({});
+  // The same page with other view settings in its address (?view=…) is still that page.
+  const targetPage = getPagePath(targetUrl);
   const existingTab = tabs.find((tab) => (
     Number.isInteger(tab?.id) && normalizeExtensionPageUrl(tab.url) === targetUrl
+  )) || tabs.find((tab) => (
+    Number.isInteger(tab?.id) && getPagePath(normalizeExtensionPageUrl(tab.url || tab.pendingUrl)) === targetPage
   ));
   if (existingTab) {
     await focusTab(existingTab);
@@ -66,6 +72,21 @@ async function createTab(url) {
   return chrome.tabs.create(Number.isInteger(windowId) ? { url, windowId } : { url });
 }
 
+function getPagePath(url) {
+  if (!url) return "";
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return "";
+  }
+}
+
+// A tab's paper address: a Reader tab stands for the paper it shows.
+function getTabPaperUrl(tab) {
+  return unwrapReaderUrl(tab?.url || tab?.pendingUrl || "");
+}
+
 async function findExistingPaperTab(targetUrl) {
   const targetNormalizedUrl = normalizeDocumentUrl(targetUrl);
   const targetDocumentKey = getDocumentMemoryKey(targetUrl);
@@ -76,7 +97,7 @@ async function findExistingPaperTab(targetUrl) {
       continue;
     }
 
-    if (normalizeDocumentUrl(tab.url) === targetNormalizedUrl) {
+    if (normalizeDocumentUrl(getTabPaperUrl(tab)) === targetNormalizedUrl) {
       return tab;
     }
   }
@@ -87,7 +108,7 @@ async function findExistingPaperTab(targetUrl) {
 
   return tabs.find((tab) => (
     isUsableBrowserTab(tab) &&
-    getDocumentMemoryKey(tab.url) === targetDocumentKey
+    getDocumentMemoryKey(getTabPaperUrl(tab)) === targetDocumentKey
   )) || null;
 }
 
@@ -100,7 +121,8 @@ async function focusTab(tab) {
 }
 
 function isUsableBrowserTab(tab) {
-  return Number.isInteger(tab?.id) && Boolean(normalizeOpenableUrl(tab.url));
+  const url = tab?.url || tab?.pendingUrl || "";
+  return Number.isInteger(tab?.id) && (Boolean(normalizeOpenableUrl(url)) || isReaderUrl(url));
 }
 
 export function normalizeOpenableUrl(url) {

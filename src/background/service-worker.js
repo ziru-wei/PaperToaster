@@ -222,6 +222,9 @@ async function handleMessage(message, sender) {
     case MessageType.DOCK_SIDE_PANEL:
       return dockSidePanel(message, sender);
 
+    case MessageType.GET_SPLIT_SCREEN_STATE:
+      return { ok: true, active: Boolean(await getSidePanelPopoutWindowId()) };
+
     default:
       throw new Error(`Unknown message type: ${message?.type}`);
   }
