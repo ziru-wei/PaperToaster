@@ -49,6 +49,7 @@ const elements = {
   aiSystemPromptStatus: document.querySelector("#aiSystemPromptStatus"),
   testAiProvider: document.querySelector("#testAiProvider"),
   localAgentCommand: document.querySelector("#localAgentCommand"),
+  localAgentRepoPath: document.querySelector("#localAgentRepoPath"),
   copyLocalAgentCommand: document.querySelector("#copyLocalAgentCommand"),
   chatModelsStatus: document.querySelector("#chatModelsStatus"),
   refreshChatModels: document.querySelector("#refreshChatModels"),
@@ -103,6 +104,9 @@ elements.aiLocalAuthToken.addEventListener("change", () => {
   if (token) {
     queueAiSettingsSave({ localAuthToken: token }, "provider", { clearTokenField: true });
   }
+});
+elements.localAgentRepoPath.addEventListener("change", () => {
+  queueAiSettingsSave({ localAgentRepoPath: elements.localAgentRepoPath.value }, "provider");
 });
 elements.aiDebugMode.addEventListener("change", () => {
   queueAiSettingsSave({ debugMode: elements.aiDebugMode.checked }, "mode");
@@ -288,7 +292,8 @@ function renderAiSettings(settings) {
   elements.aiLocalAuthToken.value = "";
   elements.aiDebugMode.checked = Boolean(settings.debugMode);
   elements.aiSystemPrompt.value = settings.systemPrompt;
-  elements.localAgentCommand.value = buildLocalAgentCommand(settings.localAuthToken);
+  elements.localAgentRepoPath.value = settings.localAgentRepoPath || "";
+  renderLocalAgentCommand(settings);
   renderAiSectionStatuses(settings);
 }
 
@@ -310,6 +315,13 @@ function saveSystemPromptImmediately() {
   queueAiSettingsSave({ systemPrompt: elements.aiSystemPrompt.value }, "systemPrompt");
 }
 
+function renderLocalAgentCommand(settings) {
+  elements.localAgentCommand.value = buildLocalAgentCommand({
+    authToken: settings.localAuthToken,
+    repoPath: settings.localAgentRepoPath
+  });
+}
+
 function queueAiSettingsSave(patch, section, options = {}) {
   setAiSectionStatus(section, "Saving...");
   aiSettingsSaveQueue = aiSettingsSaveQueue
@@ -321,6 +333,7 @@ function queueAiSettingsSave(patch, section, options = {}) {
         elements.aiLocalAuthToken.value = "";
       }
       renderAiSectionStatuses(savedAiSettings);
+      renderLocalAgentCommand(savedAiSettings);
       if (section === "models") {
         setAiSectionStatus("models", "✓ Auto saved");
       }

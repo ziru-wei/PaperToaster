@@ -96,7 +96,10 @@ export function createAgentOfflineComposerHint({ promptField, textarea, button, 
     event.stopPropagation();
     try {
       const settings = await getAiSettings();
-      await navigator.clipboard.writeText(buildLocalAgentCommand(settings.localAuthToken));
+      await navigator.clipboard.writeText(buildLocalAgentCommand({
+        authToken: settings.localAuthToken,
+        repoPath: settings.localAgentRepoPath
+      }));
       showFeedback("Copied · paste in Terminal", true);
       // Keep watching for the Agent while the person starts it.
       stopRecoveryPolling();

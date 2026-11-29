@@ -5,6 +5,8 @@ export const LOCAL_AGENT_PROFILE_CODEX = "codex";
 
 export const DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:32177/ask";
 export const DEFAULT_LOCAL_AUTH_TOKEN = "paper-chat-local";
+// Where this computer keeps the PaperToaster repo; ~ is the home folder.
+export const DEFAULT_LOCAL_AGENT_REPO_PATH = "~/Documents/GitHub/PaperToaster";
 
 const DEFAULT_SYSTEM_PROMPT = [
   "Give the direct core answer first, then provide evidence.",
@@ -21,6 +23,7 @@ export const DEFAULT_AI_SETTINGS = Object.freeze({
   enabledChatModels: [],
   localEndpoint: DEFAULT_LOCAL_ENDPOINT,
   localAuthToken: DEFAULT_LOCAL_AUTH_TOKEN,
+  localAgentRepoPath: DEFAULT_LOCAL_AGENT_REPO_PATH,
   debugMode: false,
   systemPrompt: DEFAULT_SYSTEM_PROMPT
 });
@@ -75,6 +78,7 @@ export function normalizeAiSettings(settings) {
   const enabledChatModels = normalizeEnabledChatModels(settings?.enabledChatModels);
   const localEndpoint = normalizeLocalEndpoint(settings?.localEndpoint) || DEFAULT_AI_SETTINGS.localEndpoint;
   const localAuthToken = normalizeLocalAuthToken(settings?.localAuthToken) || DEFAULT_AI_SETTINGS.localAuthToken;
+  const localAgentRepoPath = normalizeLocalAgentRepoPath(settings?.localAgentRepoPath) || DEFAULT_AI_SETTINGS.localAgentRepoPath;
   const debugMode = normalizeDebugMode(settings?.debugMode);
   const systemPrompt = normalizeSystemPrompt(settings?.systemPrompt) || DEFAULT_AI_SETTINGS.systemPrompt;
 
@@ -86,6 +90,7 @@ export function normalizeAiSettings(settings) {
     enabledChatModels,
     localEndpoint,
     localAuthToken,
+    localAgentRepoPath,
     debugMode,
     systemPrompt
   };
@@ -183,6 +188,13 @@ function normalizeLocalAuthToken(token) {
   return String(token || "")
     .trim()
     .slice(0, 256);
+}
+
+function normalizeLocalAgentRepoPath(path) {
+  return String(path || "")
+    .trim()
+    .replace(/\/+$/, "")
+    .slice(0, 1024);
 }
 
 function normalizeDebugMode(debugMode) {
