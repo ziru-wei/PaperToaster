@@ -149,6 +149,7 @@ export function moveNode(nodes, nodeId, parentId = "", index = null, now = Date.
     floating: false,
     // A gap dragged in its old column does not follow it to a new place.
     dy: 0,
+    dx: 0,
     updatedAt: now
   };
 }
