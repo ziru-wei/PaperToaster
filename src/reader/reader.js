@@ -257,7 +257,11 @@ function saveViewState() {
 eventBus.on("pagesinit", () => {
   chrome.storage.local.get(SPREAD_KEY).then((stored) => {
     if (stored?.[SPREAD_KEY]) setSpread(true, { save: false });
-  }).catch(() => {});
+  }).catch(() => {}).then(async () => {
+    // While the side panel has its own window, a paper opened here takes the
+    // split reading layout for this window's shape right away.
+    if (await isSplitScreenActive()) applySplitLayout();
+  });
   let saved = null;
   try {
     saved = JSON.parse(localStorage.getItem(viewStateKey) || "null");
@@ -1607,6 +1611,25 @@ chrome.runtime.onMessage.addListener((message) => {
     // Only sent when the panel splits off; Switch leaves the layout alone.
     if (message.mode !== "switched") scheduleSplitLayout();
   }
+});
+
+async function isSplitScreenActive() {
+  const response = await chrome.runtime.sendMessage({ type: MessageType.GET_SPLIT_SCREEN_STATE }).catch(() => null);
+  return Boolean(response?.active);
+}
+
+// While split, a window that turns from wide to tall (or back) gets the matching layout.
+let splitResizeTimer = 0;
+let lastLandscape = null;
+window.addEventListener("resize", () => {
+  window.clearTimeout(splitResizeTimer);
+  splitResizeTimer = window.setTimeout(async () => {
+    const container = elements.container;
+    const landscape = (container.clientWidth || window.innerWidth) > (container.clientHeight || window.innerHeight);
+    const flipped = lastLandscape !== null && landscape !== lastLandscape;
+    lastLandscape = landscape;
+    if (flipped && state.pdf && await isSplitScreenActive()) applySplitLayout();
+  }, 300);
 });
 
 eventBus.on("pagesloaded", () => {
