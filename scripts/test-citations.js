@@ -183,3 +183,42 @@ test("reference lookup uses the DOI, then the title, and caches the answer", asy
   assert.equal((await lookupReferenceMetadata(fields)).title, metadata.title);
   assert.equal(requests.length, count, "the second lookup is answered from the cache");
 });
+
+test("a DOI broken over a line is put back together", async () => {
+  const { extractDoi } = await import("../src/reader/citations.js");
+  const chi = "Chek Tien Tan and Steven Wong. 2025. Exploring the Impact of Avatar Representations in AI Chatbot Tutors on Learning Experiences. In Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems (CHI ’25). ACM, Article 1072, 12 pages. doi:10.1145/3706598. 3713456";
+  assert.equal(guessReferenceFields(chi).doi, "10.1145/3706598.3713456");
+  assert.equal(extractDoi("doi:10.1016/j.autcon. 2017.10.015"), "10.1016/j.autcon.2017.10.015");
+  assert.equal(extractDoi("doi:10.1109/AMC.2006.1631755 In Proc"), "10.1109/amc.2006.1631755");
+  assert.equal(extractDoi("https://doi.org/10.1145/3654777.3676350. Accessed 2024."), "10.1145/3654777.3676350");
+  assert.equal(extractDoi("doi:10.1007/s10514-016-9572-2 (2017)"), "10.1007/s10514-016-9572-2");
+});
+
+test("a proceedings volume or an unrelated record is not taken for the cited paper", async () => {
+  const { describesReference } = await import("../src/reader/reference-metadata.js");
+  const fields = guessReferenceFields("Chek Tien Tan and Steven Wong. 2025. Exploring the Impact of Avatar Representations in AI Chatbot Tutors on Learning Experiences. In Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems (CHI ’25). doi:10.1145/3706598.3713456");
+  assert.equal(describesReference({ title: "Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems" }, fields), false);
+  assert.equal(describesReference({ title: "Some Other Paper About Robots" }, fields), false);
+  assert.equal(describesReference({ title: "Exploring the impact of avatar representations in AI chatbot tutors on learning experiences" }, fields), true);
+  const ieee = guessReferenceFields("[3] D. Sirkin and W. Ju, “Mechanical ottoman: how robotic furniture offers and withdraws support,” in Proc. HRI, 2015.");
+  assert.equal(describesReference({ title: "Mechanical Ottoman: How Robotic Furniture Offers and Withdraws Support" }, ieee), true);
+});
+
+test("a DOI that leads to the proceedings falls back to the title", async () => {
+  const storage = new Map();
+  globalThis.localStorage = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
+  globalThis.fetch = async (url) => {
+    const text = decodeURIComponent(String(url));
+    if (text.startsWith("https://api.crossref.org/works/10.9999/vol")) {
+      return Response.json({ message: { title: ["Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems"], DOI: "10.9999/vol" } });
+    }
+    if (text.startsWith("https://api.crossref.org/works?")) {
+      return Response.json({ message: { items: [{ title: ["A Study of Paper Toasters in the Wild"], DOI: "10.9999/vol.42", issued: { "date-parts": [[2025]] } }] } });
+    }
+    return new Response("{}", { status: 404 });
+  };
+  const { lookupReferenceMetadata } = await import("../src/reader/reference-metadata.js");
+  const fields = guessReferenceFields("Ann Author. 2025. A Study of Paper Toasters in the Wild. In Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems. doi:10.9999/vol");
+  const metadata = await lookupReferenceMetadata(fields);
+  assert.equal(metadata.title, "A Study of Paper Toasters in the Wild");
+});
