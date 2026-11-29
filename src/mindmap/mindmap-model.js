@@ -13,7 +13,9 @@ export const ANNOTATION_DRAG_TYPE = "application/x-papertoaster-annotation";
 // chrome.storage.session: { [documentKey]: id of the card selected in the mind map }.
 export const MIND_MAP_SELECTION_KEY = "mindMapSelection";
 
-export const HIGHLIGHT_COLORS = ["yellow", "green", "cyan", "gray"];
+// Purple and lavender are for headings: sections and subsections (the
+// "Map the sections" button uses them).
+export const HIGHLIGHT_COLORS = ["yellow", "green", "cyan", "gray", "purple", "lavender"];
 // A text annotation is either a highlight (one of the four colors) or an
 // underline, which is always red. Area selections use the four colors.
 export const HIGHLIGHT_STYLES = ["fill", "underline"];

@@ -191,3 +191,18 @@ test("the outline's destination points at the heading line", () => {
   assert.equal(locateAtDestination(garbled, "Method", { page: 1, x: 54, y: 512 }), null);
   assert.equal(locateAtDestination(garbled, "Method", { page: 1, x: 54, y: 512, trust: true }).text, "Method");
 });
+
+test("headings the button made in cyan and gray turn purple and lavender, unless recolored", () => {
+  const found = (text) => ({ text, rects: [{ page: 1, x1: 0, y1: 0, x2: 10, y2: 10 }] });
+  const sections = [{ title: "3 System", page: 1, found: found("3 System"), children: [
+    { title: "3.1 Parts", page: 1, found: found("3.1 Parts") },
+    { title: "3.2 More", page: 1, found: found("3.2 More") }
+  ] }];
+  const first = buildSectionCards({ documentKey: "doc", sections });
+  assert.deepEqual(first.putAnnotations.map((annotation) => annotation.color), ["purple", "lavender", "lavender"]);
+  // As an earlier version made them, and the person recolored one to yellow.
+  const old = first.putAnnotations.map((annotation, index) => ({ ...annotation, color: ["cyan", "gray", "yellow"][index] }));
+  const again = buildSectionCards({ documentKey: "doc", sections, nodes: first.putNodes, annotations: old });
+  assert.deepEqual(again.putAnnotations.map((annotation) => [annotation.text, annotation.color]), [["3 System", "purple"], ["3.1 Parts", "lavender"]]);
+  assert.equal(again.counts.recolored, 2);
+});

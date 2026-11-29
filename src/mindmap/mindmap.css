@@ -4,6 +4,8 @@
   --mm-green: #6fd66b;
   --mm-cyan: #35d0e6;
   --mm-gray: #9a9a9a;
+  --mm-purple: #7c3aed;
+  --mm-lavender: #c4b5fd;
   --mm-red: #e5484d;
   --mm-line: rgba(82, 82, 82, 0.22);
   position: relative;
@@ -131,6 +133,8 @@
 .mindmap-links path[data-color="green"] { stroke: var(--mm-green); }
 .mindmap-links path[data-color="cyan"] { stroke: var(--mm-cyan); }
 .mindmap-links path[data-color="gray"] { stroke: var(--mm-gray); }
+.mindmap-links path[data-color="purple"] { stroke: var(--mm-purple); }
+.mindmap-links path[data-color="lavender"] { stroke: var(--mm-lavender); }
 .mindmap-links path[data-color="red"] { stroke: var(--mm-red); }
 
 .mindmap-card {
@@ -154,6 +158,8 @@
 .mindmap-card[data-color="green"] { --card-color: var(--mm-green); }
 .mindmap-card[data-color="cyan"] { --card-color: var(--mm-cyan); }
 .mindmap-card[data-color="gray"] { --card-color: var(--mm-gray); }
+.mindmap-card[data-color="purple"] { --card-color: var(--mm-purple); }
+.mindmap-card[data-color="lavender"] { --card-color: var(--mm-lavender); }
 /* Cards from a red underline. */
 .mindmap-card[data-color="red"] { --card-color: var(--mm-red); }
 
@@ -327,6 +333,8 @@ section.kanban-column {
 .kanban-column[data-color="green"] { --column-color: var(--mm-green); }
 .kanban-column[data-color="cyan"] { --column-color: var(--mm-cyan); }
 .kanban-column[data-color="red"] { --column-color: var(--mm-red); }
+.kanban-column[data-color="purple"] { --column-color: var(--mm-purple); }
+.kanban-column[data-color="lavender"] { --column-color: var(--mm-lavender); }
 
 .kanban-heading {
   display: flex;
@@ -647,6 +655,8 @@ section.kanban-column.drop-after {
 .mindmap-card-comment[data-color="green"] { --sticky: #dff5d6; }
 .mindmap-card-comment[data-color="cyan"] { --sticky: #d6f3f8; }
 .mindmap-card-comment[data-color="gray"] { --sticky: #ececec; }
+.mindmap-card-comment[data-color="purple"] { --sticky: #ece2fd; }
+.mindmap-card-comment[data-color="lavender"] { --sticky: #f4f0ff; }
 .mindmap-card-comment[data-color="red"] { --sticky: #fde0df; }
 
 .mindmap-comment-edit {
@@ -901,6 +911,8 @@ section.kanban-column.drop-after {
 .mindmap-context-swatch[data-color="green"] { --swatch: var(--mm-green); }
 .mindmap-context-swatch[data-color="cyan"] { --swatch: var(--mm-cyan); }
 .mindmap-context-swatch[data-color="gray"] { --swatch: var(--mm-gray); }
+.mindmap-context-swatch[data-color="purple"] { --swatch: var(--mm-purple); }
+.mindmap-context-swatch[data-color="lavender"] { --swatch: var(--mm-lavender); }
 /* No color: white with a slash. */
 .mindmap-context-swatch[data-color="none"] {
   background: linear-gradient(135deg, transparent 45%, #c0c0c0 45%, #c0c0c0 55%, transparent 55%), #fff;
@@ -925,6 +937,8 @@ section.kanban-column.drop-after {
 .mindmap-context-styles[data-color="green"] { --card-color: var(--mm-green); }
 .mindmap-context-styles[data-color="cyan"] { --card-color: var(--mm-cyan); }
 .mindmap-context-styles[data-color="gray"] { --card-color: var(--mm-gray); }
+.mindmap-context-styles[data-color="purple"] { --card-color: var(--mm-purple); }
+.mindmap-context-styles[data-color="lavender"] { --card-color: var(--mm-lavender); }
 .mindmap-context-styles[data-color="red"] { --card-color: var(--mm-red); }
 
 .mindmap-panel .mindmap-context-style {
