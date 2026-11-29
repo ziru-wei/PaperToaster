@@ -25,11 +25,6 @@ export function initializeFigurePreview() {
       preview.append(image);
       document.body.append(preview);
     }
-    // The image's own tooltip would sit on top of the preview.
-    if (hovered.title) {
-      hovered.dataset.previewTitle = hovered.title;
-      hovered.removeAttribute("title");
-    }
     const image = preview.firstElementChild;
     const source = hovered.currentSrc || hovered.src;
     if (image.src !== source) image.src = source;
@@ -39,10 +34,6 @@ export function initializeFigurePreview() {
   const hide = () => {
     preview?.remove();
     preview = null;
-    document.querySelectorAll("[data-preview-title]").forEach((figure) => {
-      figure.title = figure.dataset.previewTitle;
-      delete figure.dataset.previewTitle;
-    });
   };
 
   // Beside the pointer, on whichever side has room, kept inside the window.

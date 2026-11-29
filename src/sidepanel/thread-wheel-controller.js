@@ -96,7 +96,6 @@ export function createThreadWheelController({
       deleteButton.className = "thread-delete";
       deleteButton.type = "button";
       deleteButton.dataset.deleteThreadId = thread.threadId;
-      deleteButton.title = "Delete conversation";
       deleteButton.setAttribute("aria-label", `Delete ${formatThreadLabel(thread)}`);
       deleteButton.textContent = "×";
 

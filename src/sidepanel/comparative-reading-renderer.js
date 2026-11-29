@@ -140,7 +140,6 @@ function renderContextReadiness(element, contextReadiness = {}) {
   element.classList.toggle("ready", state === "ready");
   element.classList.toggle("loading", state === "loading");
   element.classList.toggle("warning", state === "warning");
-  element.title = label;
   element.setAttribute("aria-label", label);
 }
 
@@ -184,7 +183,6 @@ function renderPaperChips({ container, selectedPapers, allowRemovePapers, onRemo
     const title = document.createElement("span");
     title.className = "comparison-paper-title";
     title.textContent = paper.title || paper.documentKey;
-    title.title = paper.title || paper.documentKey;
 
     const actions = document.createElement("span");
     actions.className = "comparison-paper-actions";
@@ -194,7 +192,6 @@ function renderPaperChips({ container, selectedPapers, allowRemovePapers, onRemo
       remove.type = "button";
       remove.className = "comparison-paper-remove";
       remove.textContent = "×";
-      remove.title = "Remove from comparison";
       remove.setAttribute("aria-label", `Remove ${paper.title || "paper"} from comparison`);
       remove.addEventListener("click", (event) => {
         event.preventDefault();
@@ -208,7 +205,6 @@ function renderPaperChips({ container, selectedPapers, allowRemovePapers, onRemo
     open.type = "button";
     open.className = "comparison-paper-open";
     open.disabled = !paper.canonicalUrl;
-    open.title = paper.canonicalUrl ? "Open paper URL" : "No paper URL";
     open.setAttribute("aria-label", `Open ${paper.title || "paper"} URL`);
     open.addEventListener("click", (event) => {
       event.preventDefault();

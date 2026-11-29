@@ -22,7 +22,7 @@
               <span class="icon-mask open-paper-icon" aria-hidden="true"></span>
             </button>
             <input id="documentTitle" class="document-title muted" type="text" placeholder="Title not loaded" aria-label="Document title">
-            <span id="contextReadyIndicator" class="context-ready-indicator loading" title="Preparing context" aria-label="Preparing context">
+            <span id="contextReadyIndicator" class="context-ready-indicator loading" aria-label="Preparing context">
               <svg aria-hidden="true" viewBox="0 0 24 24">
                 <path d="M20 6 9 17l-5-5"></path>
               </svg>
@@ -93,15 +93,15 @@
 
       <section class="chat-panel">
         <div id="aiPanelBar" class="ai-panel-bar" hidden>
-          <button id="aiBack" class="ai-panel-button ai-back" type="button" aria-label="Back" title="Back">
+          <button id="aiBack" class="ai-panel-button ai-back" type="button" aria-label="Back">
             <span class="icon-mask ai-back-icon" aria-hidden="true"></span>
           </button>
           <span class="ai-panel-title">AI</span>
           <span class="ai-panel-spacer"></span>
-          <button id="aiExpand" class="ai-panel-button" type="button" aria-label="Open the full chat" title="Open the full chat">
+          <button id="aiExpand" class="ai-panel-button" type="button" aria-label="Open the full chat">
             <span class="icon-mask ai-expand-icon" aria-hidden="true"></span>
           </button>
-          <button id="aiClose" class="ai-panel-button" type="button" aria-label="Close the chat" title="Close">
+          <button id="aiClose" class="ai-panel-button" type="button" aria-label="Close the chat">
             <span class="icon-mask ai-close-icon" aria-hidden="true"></span>
           </button>
         </div>
@@ -140,7 +140,7 @@
                 <span class="composer-focus-hint" aria-hidden="true"><kbd>↵</kbd></span>
                 <span id="modelCommandCompletion" class="model-command-completion" aria-hidden="true" hidden></span>
                 <span id="currentModelIndicator" class="current-model-indicator" hidden></span>
-                <button id="copyAgentConnectionCommand" class="agent-connection-copy composer-agent-command" type="button" title="Local agent is not running. Copy the command, paste it in Terminal, and the button disappears once the agent is up." aria-label="Local agent is not running. Copy the terminal command that starts it." hidden>
+                <button id="copyAgentConnectionCommand" class="agent-connection-copy composer-agent-command" type="button" aria-label="Local agent is not running. Copy the terminal command that starts it." hidden>
                   <span class="agent-connection-copy-icon" aria-hidden="true"></span>
                   <span class="agent-connection-copy-label">Copy agent command</span>
                 </button>
@@ -161,10 +161,11 @@
         <span class="icon-mask saved-qa-collapse-icon" aria-hidden="true"></span>
       </button>
     </div>
-    <button id="aiBot" class="glass-button ai-bot" type="button" aria-label="Ask AI" title="Ask AI" hidden>
+    <button id="aiBot" class="glass-button ai-bot" type="button" aria-label="Ask AI" hidden>
       <span class="icon-mask ai-bot-icon" aria-hidden="true"></span>
     </button>
     <span id="sidePanelLiveStatus" class="visually-hidden" role="status" aria-live="polite"></span>
+    <script type="module" src="../shared/no-tooltips.js"></script>
     <script type="module" src="./sidepanel.js"></script>
   </body>
 </html>

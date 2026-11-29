@@ -566,7 +566,6 @@ export function attachCitationPreviews({ container, linkService, iconUrl }) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "reader-button reader-icon-button";
-    button.title = label;
     button.setAttribute("aria-label", label);
     const mask = document.createElement("span");
     mask.className = "reader-icon";

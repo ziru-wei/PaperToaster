@@ -26,7 +26,6 @@ function initialize() {
     const pushed = Object.keys(data[TO_READ_PUSHED_KEY] || {}).length;
     status.classList.toggle("error", Boolean(state.error));
     status.textContent = state.error || (total && !state.needsAccess ? `${pushed}/${total} pushed` : "");
-    status.title = state.error || "";
   }
 
   allow.addEventListener("click", async () => {

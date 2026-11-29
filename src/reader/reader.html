@@ -12,14 +12,14 @@
   </head>
   <body>
     <header id="readerToolbar" class="reader-toolbar">
-      <button id="outlineToggle" class="reader-button" type="button" title="Contents" aria-label="Contents" aria-expanded="false"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/panel-left.svg&quot;)" aria-hidden="true"></span></button>
+      <button id="outlineToggle" class="reader-button" type="button" aria-label="Contents" aria-expanded="false"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/panel-left.svg&quot;)" aria-hidden="true"></span></button>
       <span id="readerTitle" class="reader-title"></span>
       <div class="reader-group">
         <input id="pageNumber" class="reader-page-input" type="number" min="1" value="1" aria-label="Page">
         <span id="pageCount" class="reader-page-count">/ 0</span>
       </div>
       <div class="reader-group">
-        <button id="zoomOut" class="reader-button" type="button" title="Zoom out" aria-label="Zoom out"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/zoom-out.svg&quot;)" aria-hidden="true"></span></button>
+        <button id="zoomOut" class="reader-button" type="button" aria-label="Zoom out"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/zoom-out.svg&quot;)" aria-hidden="true"></span></button>
         <select id="zoomSelect" class="reader-select" aria-label="Zoom">
           <option value="page-width">Fit width</option>
           <option value="page-fit">Fit page</option>
@@ -31,26 +31,26 @@
           <option value="2">200%</option>
           <option id="zoomCustom" value="custom" hidden></option>
         </select>
-        <button id="zoomIn" class="reader-button" type="button" title="Zoom in" aria-label="Zoom in"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/zoom-in.svg&quot;)" aria-hidden="true"></span></button>
-        <button id="spreadToggle" class="reader-button" type="button" title="Two pages side by side" aria-label="Two pages side by side" aria-pressed="false"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/book-open.svg&quot;)" aria-hidden="true"></span></button>
+        <button id="zoomIn" class="reader-button" type="button" aria-label="Zoom in"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/zoom-in.svg&quot;)" aria-hidden="true"></span></button>
+        <button id="spreadToggle" class="reader-button" type="button" aria-label="Two pages side by side" aria-pressed="false"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/book-open.svg&quot;)" aria-hidden="true"></span></button>
       </div>
       <div class="reader-group">
-        <button id="findToggle" class="reader-button" type="button" title="Find (⌘F)" aria-label="Find"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/search.svg&quot;)" aria-hidden="true"></span></button>
-        <button id="areaToggle" class="reader-button" type="button" title="Select an area (hold ⌥ and drag)" aria-label="Select an area" aria-pressed="false"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/square-dashed.svg&quot;)" aria-hidden="true"></span></button>
-        <button id="penToggle" class="reader-button" type="button" title="Pen: write on the pages (Esc to stop)" aria-label="Pen" aria-pressed="false"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/pen-line.svg&quot;)" aria-hidden="true"></span></button>
+        <button id="findToggle" class="reader-button" type="button" aria-label="Find"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/search.svg&quot;)" aria-hidden="true"></span></button>
+        <button id="areaToggle" class="reader-button" type="button" aria-label="Select an area" aria-pressed="false"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/square-dashed.svg&quot;)" aria-hidden="true"></span></button>
+        <button id="penToggle" class="reader-button" type="button" aria-label="Pen" aria-pressed="false"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/pen-line.svg&quot;)" aria-hidden="true"></span></button>
         <div id="inkTools" class="reader-ink-tools" hidden></div>
       </div>
       <div id="defaultColors" class="reader-group reader-colors" role="radiogroup" aria-label="Highlight color"></div>
       <div id="cardMode" class="reader-mode-switch" role="radiogroup" aria-label="Mind map cards">
-        <button type="button" role="radio" data-mode="auto" aria-checked="true" title="Every highlight becomes a mind map card">Auto add</button>
-        <button type="button" role="radio" data-mode="annotate" aria-checked="false" title="Highlights stay in the PDF; drag one into the mind map to make a card">Annotate only</button>
+        <button type="button" role="radio" data-mode="auto" aria-checked="true" aria-label="Every highlight becomes a mind map card">Auto add</button>
+        <button type="button" role="radio" data-mode="annotate" aria-checked="false" aria-label="Highlights stay in the PDF; drag one into the mind map to make a card">Annotate only</button>
       </div>
       <div class="reader-group">
-        <button id="downloadPdf" class="reader-button" type="button" title="Download PDF" aria-label="Download PDF"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/download.svg&quot;)" aria-hidden="true"></span></button>
-        <button id="printPdf" class="reader-button" type="button" title="Print" aria-label="Print"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/printer.svg&quot;)" aria-hidden="true"></span></button>
+        <button id="downloadPdf" class="reader-button" type="button" aria-label="Download PDF"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/download.svg&quot;)" aria-hidden="true"></span></button>
+        <button id="printPdf" class="reader-button" type="button" aria-label="Print"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/printer.svg&quot;)" aria-hidden="true"></span></button>
       </div>
-      <button id="popOutSidePanel" class="reader-button" type="button" title="Split screen" aria-label="Split screen"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/picture-in-picture.svg&quot;)" aria-hidden="true"></span></button>
-      <button id="openNative" class="reader-button" type="button" title="Open in the browser's own PDF viewer" aria-label="Open in browser"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/external-link.svg&quot;)" aria-hidden="true"></span></button>
+      <button id="popOutSidePanel" class="reader-button" type="button" aria-label="Split screen"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/picture-in-picture.svg&quot;)" aria-hidden="true"></span></button>
+      <button id="openNative" class="reader-button" type="button" aria-label="Open in browser"><span class="reader-icon" style="--icon: url(&quot;../assets/icons/external-link.svg&quot;)" aria-hidden="true"></span></button>
     </header>
     <div id="findBar" class="reader-find" hidden>
       <input id="findInput" type="text" placeholder="Find in paper…" aria-label="Find in paper">
@@ -71,6 +71,7 @@
     </div>
     <div id="selectionToolbar" class="reader-popover" role="toolbar" aria-label="Selection" hidden></div>
     <div id="annotationMenu" class="reader-popover" role="menu" aria-label="Highlight" hidden></div>
+    <script type="module" src="../shared/no-tooltips.js"></script>
     <script type="module" src="../reader/reader.js"></script>
   </body>
 </html>

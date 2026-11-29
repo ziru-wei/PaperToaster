@@ -230,7 +230,6 @@ async function renderTitle(fileName) {
   title ||= fileName || "PDF";
   state.title = title;
   elements.title.textContent = title;
-  elements.title.title = sourceUrl || title;
   document.title = title;
 }
 
@@ -369,7 +368,6 @@ async function renderOutline() {
     button.classList.toggle("top-level", item.depth === 0);
     button.style.setProperty("--depth", String(item.depth));
     button.textContent = item.title;
-    button.title = item.title;
     button.addEventListener("click", () => {
       if (item.dest) linkService.goToDestination(item.dest);
     });
@@ -435,7 +433,6 @@ function createColorButton(color, checked, onPick) {
   button.type = "button";
   button.className = "reader-color";
   button.dataset.color = color;
-  button.title = color[0].toUpperCase() + color.slice(1);
   button.setAttribute("role", "radio");
   button.setAttribute("aria-label", button.title);
   button.setAttribute("aria-checked", String(checked));
@@ -488,7 +485,6 @@ function createUnderlineButton(onClick, { checked = false, color = "", label = "
   button.type = "button";
   button.className = "reader-underline";
   if (color) button.dataset.color = color;
-  button.title = label;
   button.setAttribute("aria-label", label);
   if (checked) button.setAttribute("aria-pressed", "true");
   // Lucide's underline icon, in the underline's red.
@@ -537,12 +533,10 @@ function drawPageAnnotations(pageNumber) {
         const grip = document.createElement("div");
         grip.className = "pt-area-grip";
         grip.draggable = true;
-        grip.title = "Drag into the mind map · click for options";
         grip.style.setProperty("--icon", `url("${chrome.runtime.getURL("src/assets/icons/grip-vertical.svg")}")`);
         element.append(grip);
       } else {
         element.draggable = true;
-        element.title = "Click for options · drag into the mind map";
       }
       Object.assign(element.style, { left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%` });
       rects.push(element);
@@ -620,7 +614,6 @@ function drawPageHandles(pageNumber, parts) {
       const handle = document.createElement("div");
       handle.className = `pt-handle ${end.which} ${annotation.kind}`;
       handle.dataset.color = annotation.style === "underline" ? "red" : annotation.color;
-      handle.title = annotation.kind === "area" ? "Drag to resize" : "Drag to adjust the highlighted range";
       Object.assign(handle.style, { left: `${box.left}%`, top: `${box.top}%`, height: annotation.kind === "area" ? "0" : `${box.height}%` });
       handle.addEventListener("pointerdown", (event) => startHandleDrag(event, annotation, end.which));
       handle.addEventListener("mousedown", (event) => event.stopPropagation());
@@ -791,7 +784,6 @@ function drawPageComments(pageNumber, parts) {
       text.className = "pt-comment-text";
       text.textContent = annotation.note;
       sticky.append(text);
-      sticky.title = "Click to edit the comment";
       sticky.addEventListener("mousedown", (event) => event.stopPropagation());
       sticky.addEventListener("mouseup", (event) => event.stopPropagation());
       sticky.addEventListener("click", (event) => {
@@ -1084,12 +1076,11 @@ function createTextButton(label, onClick, className = "") {
   return button;
 }
 
-// A small icon button (Lucide icons in src/assets/icons) with a tooltip.
+// A small icon button (Lucide icons in src/assets/icons).
 function createIconButton(icon, label, onClick, className = "") {
   const button = document.createElement("button");
   button.type = "button";
   button.className = `reader-button reader-icon-button ${className}`.trim();
-  button.title = label;
   button.setAttribute("aria-label", label);
   const mask = document.createElement("span");
   mask.className = "reader-icon";

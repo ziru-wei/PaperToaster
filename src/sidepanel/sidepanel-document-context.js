@@ -545,7 +545,6 @@ export function createSidePanelDocumentContext({
     elements.contextReadyIndicator.classList.toggle("ready", Boolean(isReady));
     elements.contextReadyIndicator.classList.toggle("loading", !isReady);
     elements.contextReadyIndicator.classList.toggle("warning", false);
-    elements.contextReadyIndicator.title = isReady ? formatContextReadyLabel(document) : "Preparing context";
     elements.contextReadyIndicator.setAttribute("aria-label", elements.contextReadyIndicator.title);
   }
 

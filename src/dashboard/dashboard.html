@@ -16,24 +16,24 @@
       <header class="dashboard-header">
         <div class="dashboard-controls">
           <div class="sort-control">
-            <button id="paperSortButton" class="glass-button sort-button" type="button" title="Sort papers" aria-label="Sort papers" aria-expanded="false">
+            <button id="paperSortButton" class="glass-button sort-button" type="button" aria-label="Sort papers" aria-expanded="false">
               <span class="sort-icon" aria-hidden="true"></span>
             </button>
             <div id="paperSortMenu" class="click-menu sort-menu" role="menu" hidden></div>
           </div>
           <div class="sort-control group-control">
-            <button id="paperGroupButton" class="glass-button dashboard-icon-button" type="button" title="Group and organize papers" aria-label="Group and organize papers" aria-haspopup="menu" aria-expanded="false">
+            <button id="paperGroupButton" class="glass-button dashboard-icon-button" type="button" aria-label="Group and organize papers" aria-haspopup="menu" aria-expanded="false">
               <span class="icon-mask group-icon" aria-hidden="true"></span>
             </button>
             <div id="paperGroupMenu" class="click-menu sort-menu" role="menu" hidden></div>
           </div>
-          <button id="paperFilterButton" class="glass-button dashboard-icon-button filter-button" type="button" aria-label="Filter" title="Filter" aria-haspopup="dialog">
+          <button id="paperFilterButton" class="glass-button dashboard-icon-button filter-button" type="button" aria-label="Filter" aria-haspopup="dialog">
             <span class="icon-mask filter-icon" aria-hidden="true"></span>
           </button>
-          <button id="paperPropertiesButton" class="glass-button dashboard-icon-button" type="button" aria-label="Properties" title="Properties" aria-haspopup="menu" aria-expanded="false">
+          <button id="paperPropertiesButton" class="glass-button dashboard-icon-button" type="button" aria-label="Properties" aria-haspopup="menu" aria-expanded="false">
             <span class="icon-mask properties-icon" aria-hidden="true"></span>
           </button>
-          <button id="importPdfButton" class="glass-button dashboard-icon-button" type="button" aria-label="Import PDF" title="Import PDF from this computer (or drop PDFs here)">
+          <button id="importPdfButton" class="glass-button dashboard-icon-button" type="button" aria-label="Import PDF">
             <span class="icon-mask import-pdf-icon" aria-hidden="true"></span>
           </button>
           <input id="importPdfInput" type="file" accept="application/pdf,.pdf" multiple hidden>
@@ -44,7 +44,7 @@
         <div id="paperViewSwitch" class="paper-view-switch" role="tablist" aria-label="Views"></div>
         <p id="librarySummary" class="dashboard-status" aria-live="polite"></p>
         <details id="googleSyncMenu" class="dashboard-google-sync">
-          <summary id="googleSyncIndicator" class="google-sync-menu-button" data-state="disconnected" title="Google sync: not connected" aria-label="Google sync: not connected">
+          <summary id="googleSyncIndicator" class="google-sync-menu-button" data-state="disconnected" aria-label="Google sync: not connected">
             <span class="icon-mask google-sync-cloud" aria-hidden="true"></span>
             <span class="google-sync-dot" aria-hidden="true"></span>
           </summary>
@@ -63,10 +63,10 @@
             </div>
           </div>
         </details>
-        <button id="popOutSidePanel" class="dashboard-settings-button" type="button" title="Split screen" aria-label="Split screen">
+        <button id="popOutSidePanel" class="dashboard-settings-button" type="button" aria-label="Split screen">
           <span class="icon-mask dashboard-popout-icon" aria-hidden="true"></span>
         </button>
-        <button id="openSettings" class="dashboard-settings-button" type="button" title="Settings" aria-label="Settings">
+        <button id="openSettings" class="dashboard-settings-button" type="button" aria-label="Settings">
           <span class="icon-mask dashboard-settings-icon" aria-hidden="true"></span>
         </button>
       </header>
@@ -102,6 +102,7 @@
     <button id="sendToMachineButton" class="glass-button dashboard-send-machine" type="button" aria-label="Send selected papers to Comparative Reading" hidden>
       <span class="icon-mask send-to-machine-icon" aria-hidden="true"></span>
     </button>
+    <script type="module" src="../shared/no-tooltips.js"></script>
     <script type="module" src="./dashboard.js"></script>
     <script type="module" src="../components/to-read-controls.js"></script>
   </body>

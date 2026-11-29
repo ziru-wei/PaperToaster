@@ -24,7 +24,6 @@ export function attachSplitScreenMenu(button, { onError } = {}) {
     item.type = "button";
     item.className = "click-menu-item";
     item.setAttribute("role", "menuitem");
-    item.title = title;
     item.textContent = label;
     item.addEventListener("click", () => {
       close();
