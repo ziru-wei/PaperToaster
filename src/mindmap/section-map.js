@@ -392,7 +392,7 @@ function sameHeading(annotation, page, text) {
 // - Its headings still in the old cyan (sections) or gray (subsections) turn
 //   purple or lavender; a heading the person recolored keeps its color.
 // Resolves to { putAnnotations, putNodes, counts }.
-export function buildSectionCards({ documentKey, sections, nodes = [], annotations = [], now = Date.now() }) {
+function createCardBuilder({ documentKey, nodes = [], annotations = [], now = Date.now() }) {
   let allNodes = [...nodes];
   const allAnnotations = [...annotations];
   const annotationIds = new Set(allAnnotations.map((annotation) => annotation.id));
@@ -410,7 +410,7 @@ export function buildSectionCards({ documentKey, sections, nodes = [], annotatio
     return node.id;
   };
 
-  const highlight = (heading, page, text, color) => {
+  const highlight = (heading, page, text, color, style = "fill") => {
     const annotation = {
       id: createRecordId("ann"),
       documentKey,
@@ -419,7 +419,7 @@ export function buildSectionCards({ documentKey, sections, nodes = [], annotatio
       rects: heading.found.rects,
       text,
       color,
-      style: "fill",
+      style,
       createdAt: now,
       updatedAt: now
     };
@@ -439,7 +439,8 @@ export function buildSectionCards({ documentKey, sections, nodes = [], annotatio
     updatedAt: now
   });
 
-  const place = (heading, parentId, color, sectionKey) => {
+  // `recolor`: move the button's old cyan/gray headings to the new colors.
+  const place = (heading, parentId, { color, style = "fill", sectionKey, recolor = false }) => {
     const page = heading.found?.rects[0]?.page || heading.page || 1;
     const text = heading.found?.text || String(heading.title || "").trim();
     const textKey = normalizeHeadingText(stripNumbering(text));
@@ -450,7 +451,7 @@ export function buildSectionCards({ documentKey, sections, nodes = [], annotatio
     const own = allNodes.find((node) => node.sectionKey === sectionKey);
     if (own) {
       const ownAnnotation = hasHighlight(own) ? allAnnotations.find((annotation) => annotation.id === own.annotationId) : null;
-      if (ownAnnotation && ownAnnotation.color === LEGACY_COLORS[color]) {
+      if (recolor && ownAnnotation && ownAnnotation.color === LEGACY_COLORS[color]) {
         const recolored = { ...ownAnnotation, color, updatedAt: now };
         allAnnotations.splice(allAnnotations.indexOf(ownAnnotation), 1, recolored);
         putAnnotations.push(recolored);
@@ -462,7 +463,7 @@ export function buildSectionCards({ documentKey, sections, nodes = [], annotatio
         if (!heading.found) counts.notFound.push(text);
         return own.id;
       }
-      return upgrade(own, highlight(heading, page, text, color), text, sectionKey);
+      return upgrade(own, highlight(heading, page, text, color, style), text, sectionKey);
     }
 
     if (heading.found) {
@@ -486,13 +487,13 @@ export function buildSectionCards({ documentKey, sections, nodes = [], annotatio
         counts.notFound.push(text);
         return save({ ...plain, sectionKey, updatedAt: now });
       }
-      return upgrade(plain, highlight(heading, page, text, color), text, sectionKey);
+      return upgrade(plain, highlight(heading, page, text, color, style), text, sectionKey);
     }
 
     // 4. New.
     counts.added += 1;
     if (heading.found) {
-      const annotation = highlight(heading, page, text, color);
+      const annotation = highlight(heading, page, text, color, style);
       return save({ ...createNodeAt(allNodes, { documentKey, parentId, annotationId: annotation.id, now }), sectionKey });
     }
     // Not found on the page: still a card (typed), so the structure is whole.
@@ -500,14 +501,70 @@ export function buildSectionCards({ documentKey, sections, nodes = [], annotatio
     return save({ ...createNodeAt(allNodes, { documentKey, parentId, text, now }), sectionKey });
   };
 
+  return { place, counts, result: () => ({ putAnnotations, putNodes, counts }) };
+}
+
+export function buildSectionCards({ documentKey, sections, nodes = [], annotations = [], now = Date.now() }) {
+  const builder = createCardBuilder({ documentKey, nodes, annotations, now });
   for (const section of sections) {
-    const key = normalizeHeadingText(stripNumbering(section.title));
-    const sectionId = place(section, "", SECTION_COLOR, `section:${key}`);
-    counts.sections += 1;
+    const key = `section:${normalizeHeadingText(stripNumbering(section.title))}`;
+    const sectionId = builder.place(section, "", { color: SECTION_COLOR, sectionKey: key, recolor: true });
+    builder.counts.sections += 1;
     for (const child of section.children || []) {
-      place(child, sectionId, SUBSECTION_COLOR, `section:${key}/${normalizeHeadingText(stripNumbering(child.title))}`);
-      counts.subsections += 1;
+      builder.place(child, sectionId, {
+        color: SUBSECTION_COLOR,
+        sectionKey: `${key}/${normalizeHeadingText(stripNumbering(child.title))}`,
+        recolor: true
+      });
+      builder.counts.subsections += 1;
     }
   }
-  return { putAnnotations, putNodes, counts };
+  return builder.result();
+}
+
+// ---- Headings under a heading ----
+//
+// "Find headings under it" on a subsection's card (or deeper): the next level
+// of headings below it in the outline, underlined in purple in the PDF, each
+// a card under it. Re-running updates in place, as above.
+
+export const SUBHEADING_COLOR = "purple";
+export const SUBHEADING_STYLE = "line";
+
+// The outline entries directly under the heading named by `sectionKey`
+// ("section:<key>/<key>/…", each part a heading's normalized text).
+export function findChildEntries(entries, sectionKey) {
+  const path = String(sectionKey || "").replace(/^section:/, "").split("/").filter(Boolean);
+  const list = (entries || []).filter((entry) => String(entry?.title || "").trim());
+  let from = 0;
+  let end = list.length;
+  let entry = null;
+  for (const key of path) {
+    const index = list.slice(from, end).findIndex((item) => core(item.title) === key);
+    if (index < 0) return null;
+    const at = from + index;
+    entry = list[at];
+    from = at + 1;
+    const next = list.slice(from).findIndex((item) => (item.depth || 0) <= (entry.depth || 0));
+    end = next < 0 ? list.length : from + next;
+  }
+  if (!entry) return null;
+  const inside = list.slice(from, end);
+  if (!inside.length) return { entry, children: [] };
+  const depth = Math.min(...inside.map((item) => item.depth || 0));
+  return { entry, children: inside.filter((item) => (item.depth || 0) === depth).map((item) => ({ ...item })) };
+}
+
+// `parent`: the heading's card ({ id, sectionKey }); `headings`: its child
+// entries, each with `found` from locateHeading.
+export function buildSubheadingCards({ documentKey, parent, headings, nodes = [], annotations = [], now = Date.now() }) {
+  const builder = createCardBuilder({ documentKey, nodes, annotations, now });
+  for (const heading of headings) {
+    builder.place(heading, parent.id, {
+      color: SUBHEADING_COLOR,
+      style: SUBHEADING_STYLE,
+      sectionKey: `${parent.sectionKey}/${normalizeHeadingText(stripNumbering(heading.title))}`
+    });
+  }
+  return builder.result();
 }

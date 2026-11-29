@@ -153,6 +153,26 @@ body {
   color: var(--hl-red);
 }
 
+.reader-underline[data-color="purple"] {
+  color: var(--hl-purple);
+}
+
+/* The heading colors behind "…". */
+.reader-more-toggle {
+  width: 20px;
+  height: 20px;
+}
+
+.reader-more-colors {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+
+.reader-more-colors[hidden] {
+  display: none;
+}
+
 .reader-underline .reader-icon {
   width: 14px;
   height: 14px;
@@ -340,6 +360,11 @@ body.outline-open .reader-viewer-container {
 }
 
 /* An underline is always red, whatever color the highlights use. */
+/* A heading's underline, in its own color. */
+.pt-rect[data-style="line"] {
+  border-bottom: 2px solid var(--color);
+}
+
 .pt-rect[data-style="underline"] {
   border-bottom: 2px solid var(--hl-red);
 }

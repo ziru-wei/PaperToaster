@@ -16,9 +16,10 @@ export const MIND_MAP_SELECTION_KEY = "mindMapSelection";
 // Purple and lavender are for headings: sections and subsections (the
 // "Map the sections" button uses them).
 export const HIGHLIGHT_COLORS = ["yellow", "green", "cyan", "gray", "purple", "lavender"];
-// A text annotation is either a highlight (one of the four colors) or an
-// underline, which is always red. Area selections use the four colors.
-export const HIGHLIGHT_STYLES = ["fill", "underline"];
+// A text annotation is a highlight (one of the colors), an underline, which
+// is always red (the to-read list), or a "line": an underline in its own
+// color, for headings below subsections (purple). Area selections use the colors.
+export const HIGHLIGHT_STYLES = ["fill", "underline", "line"];
 export const UNDERLINE_COLOR = "red";
 export const DEFAULT_HIGHLIGHT_COLOR = "yellow";
 export const DEFAULT_HIGHLIGHT_STYLE = "fill";

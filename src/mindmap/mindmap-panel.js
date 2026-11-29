@@ -28,7 +28,7 @@ import {
   moveNode
 } from "./mindmap-model.js";
 import { layoutMindMap, layoutTwoSidedMindMap } from "./mindmap-layout.js";
-import { buildSectionCards } from "./section-map.js";
+import { buildSectionCards, buildSubheadingCards } from "./section-map.js";
 import { getAreaHighlights, isAreaImageCurrent } from "../pdf/render-area.js";
 import {
   getAnnotationImages,
@@ -496,6 +496,39 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     }
   }
 
+  // The next level of headings under a heading's card, underlined in purple in
+  // the PDF, each a card under it. Updates in place when run again.
+  async function mapSubheadings(nodeId) {
+    const node = state.nodes.find((item) => item.id === nodeId);
+    if (!node?.sectionKey || !state.documentKey) return;
+    const documentKey = state.documentKey;
+    showSectionsNotice("Finding the headings under it…");
+    try {
+      const { readSubheadings } = await import("./section-map-pdf.js");
+      const { children } = await readSubheadings(documentKey, node.sectionKey);
+      if (documentKey !== state.documentKey) return;
+      if (!children.length) {
+        showSectionsNotice("This paper's outline has no headings under this one.");
+        return;
+      }
+      const { putAnnotations, putNodes, counts } = buildSubheadingCards({
+        documentKey,
+        parent: node,
+        headings: children,
+        nodes: state.nodes,
+        annotations: [...state.annotations.values()]
+      });
+      const parent = putNodes.length && node.collapsed ? [{ ...node, collapsed: false, updatedAt: Date.now() }] : [];
+      if (putNodes.length || putAnnotations.length) await commit({ putAnnotations, putNodes: [...putNodes, ...parent] });
+      const parts = [`${children.length} heading${children.length === 1 ? "" : "s"} under it: ${counts.added} added, ${counts.existing} already in the map`];
+      if (counts.notFound.length) parts.push(`not found in the PDF text (plain cards): ${counts.notFound.join(", ")}`);
+      showSectionsNotice(parts.join(" · "));
+    } catch (error) {
+      showSectionsNotice(error?.message || "Could not find the headings under it.");
+      console.debug("[Paper Toaster] Could not find the headings under a heading", error);
+    }
+  }
+
   async function deleteSelected() {
     if (lastDeletion && Date.now() - lastDeletion.at < DOUBLE_DELETE_MS) {
       const { annotationIds } = lastDeletion;
@@ -951,14 +984,15 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     const group = document.createElementNS(SVG_NS, "g");
     group.setAttribute("transform", "scale(1 -1)");
     for (const { annotation, rects } of getAreaHighlights(state.annotations.values(), area)) {
-      const underline = annotation.style === "underline";
+      const underline = annotation.style === "underline" || annotation.style === "line";
+      const lineColor = annotation.style === "line" ? AREA_HIGHLIGHT_FILLS[annotation.color] || AREA_UNDERLINE : AREA_UNDERLINE;
       for (const item of rects) {
         const x = Math.min(item.x1, item.x2), y = Math.min(item.y1, item.y2);
         const width = Math.abs(item.x2 - item.x1), height = Math.abs(item.y2 - item.y1);
         const shape = document.createElementNS(SVG_NS, "rect");
         if (underline) {
           // A line along the bottom of the text (y is up, so the bottom is the smaller y).
-          Object.entries({ x, y, width, height: 1.4, fill: AREA_UNDERLINE }).forEach(([key, value]) => shape.setAttribute(key, value));
+          Object.entries({ x, y, width, height: 1.4, fill: lineColor }).forEach(([key, value]) => shape.setAttribute(key, value));
         } else {
           Object.entries({ x, y, width, height, rx: 1, fill: AREA_HIGHLIGHT_FILLS[annotation.color] || AREA_HIGHLIGHT_FILLS.yellow, "fill-opacity": 0.45 })
             .forEach(([key, value]) => shape.setAttribute(key, value));
@@ -2121,7 +2155,11 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         Number(node.dy) || Number(node.dx) ? { icon: "rotate-ccw-clock", label: "Reset position", run: () => updateNode(nodeId, { dy: 0, dx: 0 }) } : null,
         Number(node.width) ? { icon: "rotate-ccw-clock", label: "Reset width", run: () => updateNode(nodeId, { width: 0 }) } : null,
         node.annotationId ? { icon: "external-link", label: "Go to PDF", run: () => jumpTo(nodeId) } : null
-      ]
+      ],
+      // A subsection (or deeper) heading the section map made: the headings under it.
+      String(node.sectionKey || "").includes("/")
+        ? [{ icon: "list", label: "Find headings under it", run: () => mapSubheadings(nodeId) }]
+        : []
     ].map((group) => group.filter(Boolean)).filter((group) => group.length);
     // First the card's color, which is its highlight's color (changing it
     // recolors the highlight in the PDF), then its style: plain, or with a
