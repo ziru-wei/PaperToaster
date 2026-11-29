@@ -443,11 +443,32 @@ function createColorButton(color, checked, onPick) {
   return button;
 }
 
+// The heading colors (purple, lavender, and the purple underline) wait behind
+// "…", beside the everyday four.
+const HEADING_COLORS = ["purple", "lavender"];
+const EVERYDAY_COLORS = HIGHLIGHT_COLORS.filter((color) => !HEADING_COLORS.includes(color));
+
+function createColorChoices(checkedColor, onPick, { onLine = null, lineChecked = false } = {}) {
+  const more = document.createElement("span");
+  more.className = "reader-more-colors";
+  more.append(...HEADING_COLORS.map((color) => createColorButton(color, color === checkedColor, onPick)));
+  if (onLine) more.append(createUnderlineButton(onLine, { checked: lineChecked, color: "purple", label: "Purple underline (heading)" }));
+  const open = HEADING_COLORS.includes(checkedColor) || lineChecked;
+  more.hidden = !open;
+  const toggle = createIconButton("more", "Heading colors", (event) => {
+    event.stopPropagation();
+    more.hidden = !more.hidden;
+    toggle.setAttribute("aria-expanded", String(!more.hidden));
+  }, "reader-more-toggle");
+  toggle.setAttribute("aria-expanded", String(open));
+  return [...EVERYDAY_COLORS.map((color) => createColorButton(color, color === checkedColor, onPick)), toggle, more];
+}
+
 function renderDefaultControls() {
-  $("defaultColors").replaceChildren(...HIGHLIGHT_COLORS.map((color) => createColorButton(color, color === state.color, (picked) => {
+  $("defaultColors").replaceChildren(...createColorChoices(state.color, (picked) => {
     state.color = picked;
     saveHighlightDefaults();
-  })));
+  }));
 }
 
 function saveHighlightDefaults() {
@@ -461,12 +482,14 @@ chrome.storage.local.get(HIGHLIGHT_DEFAULTS_KEY).then((stored) => {
 }).catch(() => {});
 
 // The red underline: a tool of its own beside the highlight colors.
-function createUnderlineButton(onClick, { checked = false } = {}) {
+// `color`: "purple" for a heading's underline (style "line"); red otherwise.
+function createUnderlineButton(onClick, { checked = false, color = "", label = "Underline" } = {}) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "reader-underline";
-  button.title = "Underline";
-  button.setAttribute("aria-label", "Underline");
+  if (color) button.dataset.color = color;
+  button.title = label;
+  button.setAttribute("aria-label", label);
   if (checked) button.setAttribute("aria-pressed", "true");
   // Lucide's underline icon, in the underline's red.
   const mark = document.createElement("span");
@@ -1086,7 +1109,9 @@ function createSeparator() {
 function showSelectionToolbar(x, y) {
   const text = window.getSelection()?.toString().trim() || "";
   elements.selectionToolbar.replaceChildren(
-    ...HIGHLIGHT_COLORS.map((color) => createColorButton(color, false, (picked) => annotateSelection({ color: picked }))),
+    ...createColorChoices("", (picked) => annotateSelection({ color: picked }), {
+      onLine: () => annotateSelection({ color: "purple", style: "line" })
+    }),
     createSeparator(),
     createUnderlineButton(() => annotateSelection({ style: "underline" })),
     createSeparator(),
@@ -1308,7 +1333,11 @@ async function showAnnotationMenu(annotation, x, y) {
   // A highlight or an area can change color; text can also switch between
   // highlight and underline.
   const isUnderline = annotation.style === "underline";
-  const items = HIGHLIGHT_COLORS.map((color) => createColorButton(color, !isUnderline && color === annotation.color, (picked) => change({ color: picked, style: "fill" })));
+  const isLine = annotation.style === "line";
+  const items = createColorChoices(isUnderline || isLine ? "" : annotation.color, (picked) => change({ color: picked, style: "fill" }), {
+    onLine: annotation.kind === "text" ? () => change({ color: "purple", style: "line" }) : null,
+    lineChecked: isLine
+  });
   if (annotation.kind === "text") {
     items.push(createSeparator(), createUnderlineButton(() => change({ style: "underline" }), { checked: isUnderline }));
   }

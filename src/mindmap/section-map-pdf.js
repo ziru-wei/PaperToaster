@@ -7,7 +7,7 @@ import { readLocalPdfBytes } from "../document/local-pdf-import.js";
 import { getLocalPdfHashFromDocumentKey } from "../storage/document-key.js";
 import { getStoredDocumentByDocumentKey } from "../storage/document-store.js";
 import { getCachedPdf, getMindMap } from "../storage/reader-notes-store.js";
-import { locateAtDestination, locateHeading, selectMainSections } from "./section-map.js";
+import { findChildEntries, locateAtDestination, locateHeading, selectMainSections } from "./section-map.js";
 
 if (globalThis.chrome?.runtime?.getURL) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("vendor/pdfjs/pdf.worker.mjs");
@@ -140,6 +140,28 @@ export async function readPaperSections(documentKey) {
       }
     }
     return selection;
+  } finally {
+    await loadingTask.destroy().catch(() => {});
+  }
+}
+
+// The headings directly under the heading a card was made from (its
+// `sectionKey`), each with `found`. Resolves to { entry, children }.
+export async function readSubheadings(documentKey, sectionKey) {
+  const bytes = await loadPdfBytes(documentKey);
+  const loadingTask = pdfjsLib.getDocument({ data: bytes, verbosity: pdfjsLib.VerbosityLevel.ERRORS, useWorkerFetch: false, isEvalSupported: false, useSystemFonts: true });
+  const pdf = await loadingTask.promise;
+  try {
+    const outline = await readOutline(pdf, documentKey);
+    const result = findChildEntries(outline, sectionKey);
+    if (!result) throw new SectionMapError("Could not find this heading in the paper's outline.");
+    const cache = new Map();
+    let hint = result.entry.page || 1;
+    for (const child of result.children) {
+      child.found = await findHeading(pdf, child, cache, hint);
+      hint = child.found?.rects[0]?.page || hint;
+    }
+    return result;
   } finally {
     await loadingTask.destroy().catch(() => {});
   }

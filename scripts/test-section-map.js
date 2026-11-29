@@ -4,6 +4,8 @@ import {
   SECTION_COLOR,
   SUBSECTION_COLOR,
   buildSectionCards,
+  buildSubheadingCards,
+  findChildEntries,
   locateAtDestination,
   locateHeading,
   selectMainSections
@@ -205,4 +207,26 @@ test("headings the button made in cyan and gray turn purple and lavender, unless
   const again = buildSectionCards({ documentKey: "doc", sections, nodes: first.putNodes, annotations: old });
   assert.deepEqual(again.putAnnotations.map((annotation) => [annotation.text, annotation.color]), [["3 System", "purple"], ["3.1 Parts", "lavender"]]);
   assert.equal(again.counts.recolored, 2);
+});
+
+test("headings under a subsection: the next outline level, purple underlines under its card", () => {
+  const entries = outline([
+    [0, "2 Related Work"], [0, "3 System"], [1, "3.1 Parts"], [2, "3.1.1 Server"], [3, "3.1.1.1 Deep"], [2, "3.1.2 Client"],
+    [1, "3.2 More"], [2, "3.2.1 Other"], [0, "4 Discussion"]
+  ]);
+  const { children } = findChildEntries(entries, "section:system/parts");
+  assert.deepEqual(children.map((entry) => entry.title), ["3.1.1 Server", "3.1.2 Client"]);
+  assert.equal(findChildEntries(entries, "section:system/missing"), null);
+  assert.deepEqual(findChildEntries(entries, "section:system/parts/server").children.map((entry) => entry.title), ["3.1.1.1 Deep"]);
+
+  const found = (text) => ({ text, rects: [{ page: 1, x1: 0, y1: 0, x2: 10, y2: 10 }] });
+  const parent = { id: "node-parts", sectionKey: "section:system/parts", parentId: "", order: 1, createdAt: 1 };
+  const headings = children.map((entry) => ({ ...entry, found: found(entry.title) }));
+  const first = buildSubheadingCards({ documentKey: "doc", parent, headings, nodes: [parent] });
+  assert.deepEqual(first.putAnnotations.map((annotation) => [annotation.color, annotation.style]), [["purple", "line"], ["purple", "line"]]);
+  assert.ok(first.putNodes.every((node) => node.parentId === parent.id));
+  assert.equal(first.putNodes[0].sectionKey, "section:system/parts/server");
+  const again = buildSubheadingCards({ documentKey: "doc", parent, headings, nodes: [parent, ...first.putNodes], annotations: first.putAnnotations });
+  assert.equal(again.putNodes.length, 0);
+  assert.equal(again.putAnnotations.length, 0);
 });
