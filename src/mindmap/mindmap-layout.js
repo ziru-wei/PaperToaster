@@ -5,9 +5,9 @@
 // Pure geometry, so it runs the same in the panel and in tests.
 //
 // getOffset(id) (optional) is how far a card was dragged up (-) or down (+)
-// from its place, in map pixels. It moves only that card and the cards under
-// it: its siblings, its parent and the rest of the map stay where the layout
-// puts them.
+// from its place, in map pixels. It moves only that card: its children, its
+// siblings, its parent and the rest of the map stay where the layout puts
+// them (the links stretch to follow it).
 
 export function layoutMindMap({ rootId, getChildren, getSize, getOffset = () => 0, hGap = 52, vGap = 10, padding = 16 }) {
   // Each subtree's reach above and below its card's center, and where each
@@ -54,14 +54,15 @@ export function layoutMindMap({ rootId, getChildren, getSize, getOffset = () => 
 
   const boxes = new Map();
   const links = [];
-  const place = (id, depth, centerY) => {
+  // `centerY` is the card's place in the layout; it is drawn `offset` from it.
+  const place = (id, depth, centerY, offset = 0) => {
     const x = columnX[depth];
     const size = getSize(id);
-    const box = { x, y: centerY - size.height / 2, width: size.width, height: size.height };
+    const box = { x, y: centerY + offset - size.height / 2, width: size.width, height: size.height };
     boxes.set(id, box);
     const centers = childCenters.get(id) || [];
     getChildren(id).forEach((child, index) => {
-      place(child, depth + 1, centerY + centers[index] + offsets.get(child));
+      place(child, depth + 1, centerY + centers[index], offsets.get(child));
       const childBox = boxes.get(child);
       links.push({
         from: id,

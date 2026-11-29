@@ -262,7 +262,7 @@ test("pen strokes: compact points, one ink record per page, erased by reach", as
   assert.deepEqual(pageInkChanges([record], { documentKey: "doc", page: 3, strokes: [] }).deleteAnnotationIds, [record.id]);
 });
 
-test("a dragged card moves with its subtree; its siblings and parent stay", () => {
+test("a dragged card moves alone; its children, siblings and parent stay", () => {
   const children = { "": ["a", "b", "c"], a: [], b: ["b1"], b1: [], c: [] };
   const getSize = () => ({ width: 100, height: 30 });
   const plain = layoutMindMap({ rootId: "", getChildren: (id) => children[id], getSize });
@@ -273,7 +273,7 @@ test("a dragged card moves with its subtree; its siblings and parent stay", () =
     assert.equal(dy("a"), 0);
     assert.equal(dy("c"), 0);
     assert.equal(dy("b"), offset);
-    assert.equal(dy("b1"), offset);
+    assert.equal(dy("b1"), 0);
     assert.equal(moved.offsets.get("b"), offset);
   }
 });

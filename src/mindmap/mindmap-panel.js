@@ -502,15 +502,16 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     if (putNodes.length) await commit({ putNodes });
   }
 
-  // Ends a drag over blank canvas: floating cards move by (dx, dy); cards in
-  // the tree keep the height they were dragged to (their x stays where the
-  // layout puts it), and only they and the cards under them move.
+  // Ends a drag over blank canvas: floating cards (with their own little
+  // trees) move by (dx, dy); each selected card in the paper's tree keeps the
+  // height it was dragged to, alone (its x stays in its level's column).
   async function moveDraggedCards(nodeIds, dx, dy) {
     const now = Date.now();
     const byId = new Map(state.nodes.map((node) => [node.id, node]));
     const putNodes = [];
     const roots = nodeIds.filter((id) => !nodeIds.some((other) => other !== id && getSubtreeIds(state.nodes, other).includes(id)));
-    for (const id of roots) {
+    const treeIds = [...state.selected].filter((id) => byId.has(id) && !isFloating(byId.get(id)) && !roots.some((rootId) => isFloating(byId.get(rootId)) && getSubtreeIds(state.nodes, rootId).includes(id)));
+    for (const id of new Set([...roots.filter((rootId) => isFloating(byId.get(rootId))), ...treeIds])) {
       const node = byId.get(id);
       if (!node) continue;
       if (isFloating(node)) {
@@ -1878,9 +1879,11 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
           if (!state.selected.has(nodeId)) selectOnly(nodeId);
           dragIds = getActionIds();
           // The cards themselves (with the cards under them) follow the pointer.
-          movingIds = new Set(collectDeletion(state.nodes, dragIds).nodeIds);
           const floatingDragged = dragIds.filter((id) => isFloating(state.nodes.find((node) => node.id === id)));
           freeIds = new Set(collectDeletion(state.nodes, floatingDragged).nodeIds);
+          // A floating card brings its little tree along; a card in the paper's
+          // tree moves alone (every selected card, even one under another).
+          movingIds = new Set([...freeIds, ...[...state.selected].filter((id) => !isFloating(state.nodes.find((node) => node.id === id)) && !freeIds.has(id))]);
           allFloating = floatingDragged.length === dragIds.length;
           movingElements = [...cards.querySelectorAll(".mindmap-card")].filter((card) => movingIds.has(card.dataset.nodeId));
           movingElements.forEach((card) => card.classList.add("moving"));
