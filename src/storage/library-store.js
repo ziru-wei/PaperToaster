@@ -219,9 +219,12 @@ export async function getLibraryPaperShortNote(documentKey) {
   return normalizePaperShortNote(paper?.shortNote);
 }
 
+// Short notes can span lines (Shift+Enter) and hold "- " bullets.
 export function normalizePaperShortNote(value) {
   return String(value || "")
-    .replace(/[\r\n]+/g, " ")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
     .slice(0, MAX_PAPER_SHORT_NOTE_CHARS);
 }
 

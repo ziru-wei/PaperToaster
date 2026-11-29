@@ -410,20 +410,22 @@ function createPaperShortNoteElement(options) {
   input.rows = 1;
   input.spellcheck = false;
   input.setAttribute("aria-label", "Short note for this paper");
+  // Enter saves; Shift+Enter adds a line, since notes can span lines.
+  const fitHeight = () => {
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight}px`;
+  };
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       input.blur();
     }
   });
   input.addEventListener("input", () => {
-    if (/[\r\n]/.test(input.value)) {
-      const caret = input.selectionStart;
-      input.value = input.value.replace(/[\r\n]+/g, " ");
-      input.setSelectionRange(caret, caret);
-    }
+    fitHeight();
     options.onShortNoteChange?.(input.value);
   });
+  requestAnimationFrame(fitHeight);
   input.addEventListener("blur", () => options.onShortNoteCommit?.(input.value));
   return input;
 }

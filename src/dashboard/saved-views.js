@@ -65,10 +65,63 @@ export function normalizeSavedViews(value, normalizeView = (view) => view) {
       settings: item.settings && typeof item.settings === "object" ? item.settings : {},
       properties: Array.isArray(item.properties) ? item.properties : [],
       filters: item.filters && typeof item.filters === "object" ? item.filters : createEmptyFilters(),
-      layouts: normalizeViewLayouts(item.layouts, type)
+      layouts: normalizeViewLayouts(item.layouts, type),
+      updatedAt: toTime(item.updatedAt)
     }));
   }
-  return { views };
+  return {
+    views,
+    savedAt: toTime(value?.savedAt),
+    orderedAt: toTime(value?.orderedAt),
+    deleted: normalizeDeletedViews(value?.deleted)
+  };
+}
+
+function toTime(value) {
+  const time = Number(value);
+  return Number.isFinite(time) && time > 0 ? Math.round(time) : 0;
+}
+
+// Deleted views are remembered by id and time, so a device that still has
+// one doesn't bring it back when the two copies merge.
+function normalizeDeletedViews(value) {
+  const deleted = {};
+  for (const [id, time] of Object.entries(value && typeof value === "object" ? value : {})) {
+    if (/^[\w-]{1,64}$/.test(id) && toTime(time)) deleted[id] = toTime(time);
+  }
+  return deleted;
+}
+
+// Joins two copies of the view list (this device's and one that arrived
+// through sync) view by view: each view keeps its most recently edited
+// copy, so a change made on one device doesn't undo a different view
+// changed on another. Both arguments are normalized lists.
+export function mergeSavedViews(local, incoming) {
+  const deleted = { ...local.deleted };
+  for (const [id, time] of Object.entries(incoming.deleted)) deleted[id] = Math.max(deleted[id] || 0, time);
+  const localById = new Map(local.views.map((view) => [view.id, view]));
+  const incomingById = new Map(incoming.views.map((view) => [view.id, view]));
+  const pick = (id) => {
+    const mine = localById.get(id);
+    const theirs = incomingById.get(id);
+    const view = !mine ? theirs : !theirs ? mine : mine.updatedAt > theirs.updatedAt ? mine : theirs;
+    return deleted[id] && deleted[id] >= view.updatedAt ? null : view;
+  };
+  const [first, second] = local.orderedAt > incoming.orderedAt ? [local, incoming] : [incoming, local];
+  const ids = [...new Set([...first.views, ...second.views].map((view) => view.id))];
+  const views = ids.map(pick).filter(Boolean);
+  // Pins past the limit (each device pinned one more) fall off the end.
+  let pinned = 0;
+  return {
+    views: views.map((view) => {
+      if (!view.pinned) return view;
+      pinned += 1;
+      return pinned <= MAX_PINNED_VIEWS ? view : { ...view, pinned: false };
+    }),
+    savedAt: Math.max(local.savedAt, incoming.savedAt),
+    orderedAt: Math.max(local.orderedAt, incoming.orderedAt),
+    deleted
+  };
 }
 
 // What a view remembers of the layouts it has left, so switching back
@@ -159,4 +212,13 @@ export function moveView(views, viewId, targetIndex) {
   const [view] = next.splice(from, 1);
   next.splice(Math.max(0, Math.min(targetIndex, next.length)), 0, view);
   return next;
+}
+
+// mergeSavedViews on two stored values, for the sync layer.
+export function mergeSavedViewsValue(localValue, incomingValue) {
+  const local = normalizeSavedViews(localValue);
+  const incoming = normalizeSavedViews(incomingValue);
+  if (!local.views.length) return incomingValue;
+  if (!incoming.views.length) return localValue;
+  return mergeSavedViews(local, incoming);
 }

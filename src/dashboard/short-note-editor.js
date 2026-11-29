@@ -1,0 +1,180 @@
+// A paper's short note, edited where it is shown: the same element turns
+// editable on click, keeps its font, width and wrapping, and turns back on
+// save, so what you type is what the card or cell shows.
+//
+// Enter saves, Shift+Enter starts a new line (continuing a bullet), Escape
+// cancels. A line typed as "- " becomes a bullet; it is stored as "- ".
+
+const BULLET = "• ";
+const BULLET_LINE = /(^|\n)- /g;
+
+// Stored text → shown text: "- " at a line start shows as a bullet.
+export function formatShortNote(note) {
+  return String(note || "").replace(BULLET_LINE, `$1${BULLET}`);
+}
+
+// Shown text → stored text.
+export function parseShortNote(text) {
+  return String(text || "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/(^|\n)• /g, "$1- ")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+// `element` shows the note; clicking it edits in place. `onSave(text)` gets
+// the stored form. Returns { startEditing, save, isEditing }.
+export function attachShortNoteEditor(element, { value = "", placeholder = "Short note", maxLength = 500, onSave, onEditingChange } = {}) {
+  let current = String(value || "");
+  let editing = false;
+
+  const render = () => {
+    element.textContent = formatShortNote(current);
+    element.dataset.placeholder = placeholder;
+    element.classList.toggle("empty", !current);
+  };
+
+  const save = (text) => {
+    const next = parseShortNote(text).slice(0, maxLength);
+    if (next === current) return;
+    current = next;
+    Promise.resolve(onSave?.(next)).catch((error) => {
+      console.debug("[Paper Toaster] Could not save the short note", error);
+    });
+  };
+
+  const finish = (commit) => {
+    if (!editing) return;
+    editing = false;
+    if (commit) save(element.textContent);
+    element.removeAttribute("contenteditable");
+    element.classList.remove("editing");
+    element.removeEventListener("keydown", handleKeydown);
+    element.removeEventListener("input", handleInput);
+    element.removeEventListener("blur", handleBlur);
+    render();
+    onEditingChange?.(false);
+  };
+
+  const handleKeydown = (event) => {
+    event.stopPropagation();
+    if (event.isComposing) return;
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      finish(true);
+      element.blur();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const { text, caret } = readCaret(element);
+      const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
+      const line = text.slice(lineStart, caret);
+      if (line === BULLET) {
+        // Shift+Enter on an empty bullet ends the list.
+        replaceText(element, text.slice(0, lineStart) + text.slice(caret), lineStart);
+      } else {
+        insertText(element, line.startsWith(BULLET) ? `\n${BULLET}` : "\n");
+      }
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      finish(false);
+      element.blur();
+    }
+  };
+
+  // "- " at a line start turns into a bullet as it is typed.
+  const handleInput = () => {
+    const { text, caret } = readCaret(element);
+    if (!/(^|\n)- /.test(text)) return;
+    replaceText(element, formatShortNote(text), caret);
+  };
+
+  const handleBlur = () => finish(true);
+
+  const startEditing = ({ draft = null, caret = null } = {}) => {
+    if (editing) return;
+    editing = true;
+    element.setAttribute("contenteditable", "plaintext-only");
+    element.spellcheck = false;
+    element.classList.add("editing");
+    element.classList.remove("empty");
+    if (draft !== null) element.textContent = formatShortNote(draft);
+    element.addEventListener("keydown", handleKeydown);
+    element.addEventListener("input", handleInput);
+    element.addEventListener("blur", handleBlur);
+    onEditingChange?.(true);
+    element.focus({ preventScroll: true });
+    placeCaret(element, caret ?? element.textContent.length);
+  };
+
+  element.classList.add("paper-short-note-editable");
+  element.addEventListener("click", (event) => {
+    if (event.shiftKey || editing) {
+      if (editing) event.stopPropagation();
+      return;
+    }
+    event.stopPropagation();
+    startEditing();
+  });
+  element.addEventListener("dblclick", (event) => event.stopPropagation());
+  element.addEventListener("pointerdown", (event) => {
+    if (editing) event.stopPropagation();
+  });
+  render();
+  return {
+    startEditing,
+    save,
+    isEditing: () => editing,
+    getDraft: () => (editing ? parseShortNote(element.textContent) : null),
+    getCaret: () => (editing ? readCaret(element).caret : null),
+    // Called before a refresh drops this element mid-edit.
+    detach: () => {
+      editing = false;
+    }
+  };
+}
+
+function readCaret(element) {
+  const text = element.textContent;
+  const selection = window.getSelection();
+  if (!selection.rangeCount || !element.contains(selection.focusNode)) return { text, caret: text.length };
+  const range = document.createRange();
+  range.setStart(element, 0);
+  range.setEnd(selection.focusNode, selection.focusOffset);
+  return { text, caret: range.toString().length };
+}
+
+function placeCaret(element, offset) {
+  const selection = window.getSelection();
+  const range = document.createRange();
+  let remaining = Math.max(0, offset);
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    if (remaining <= node.length) {
+      range.setStart(node, remaining);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return;
+    }
+    remaining -= node.length;
+    node = walker.nextNode();
+  }
+  range.selectNodeContents(element);
+  range.collapse(false);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function replaceText(element, text, caret) {
+  element.textContent = text;
+  placeCaret(element, caret);
+}
+
+function insertText(element, text) {
+  // insertText keeps the browser's undo history; fall back to a manual edit.
+  if (document.execCommand?.("insertText", false, text)) return;
+  const { text: current, caret } = readCaret(element);
+  replaceText(element, current.slice(0, caret) + text + current.slice(caret), caret + text.length);
+}

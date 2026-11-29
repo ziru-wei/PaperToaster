@@ -150,3 +150,43 @@ test("layouts a view left survive normalizing", () => {
   }] });
   assert.deepEqual(views[0].layouts, { list: { properties: [{ id: "title" }] } });
 });
+
+import { mergeSavedViews, mergeSavedViewsValue } from "../src/dashboard/saved-views.js";
+import { mergeSavedViewsEntry } from "../src/sync/google-sync.js";
+
+const view = (id, extra = {}) => ({ id, name: id, type: "list", pinned: true, settings: {}, properties: [], filters: {}, ...extra });
+
+test("saved views merge view by view, newest edit of each wins", () => {
+  const local = normalizeSavedViews({ views: [view("a", { name: "A local", updatedAt: 20 }), view("b", { name: "B local", updatedAt: 5 })], savedAt: 20 });
+  const incoming = normalizeSavedViews({ views: [view("a", { name: "A remote", updatedAt: 10 }), view("b", { name: "B remote", updatedAt: 15 }), view("c", { updatedAt: 15 })], savedAt: 15 });
+  const merged = mergeSavedViews(local, incoming);
+  assert.deepEqual(merged.views.map((item) => item.name), ["A local", "B remote", "c"]);
+  assert.equal(merged.savedAt, 20);
+});
+
+test("a view deleted on one device stays deleted unless edited after", () => {
+  const local = normalizeSavedViews({ views: [view("a", { updatedAt: 1 }), view("b", { updatedAt: 1 })], deleted: {} });
+  const incoming = normalizeSavedViews({ views: [view("a", { updatedAt: 1 })], deleted: { b: 10 } });
+  assert.deepEqual(mergeSavedViews(local, incoming).views.map((item) => item.id), ["a"]);
+  const edited = normalizeSavedViews({ views: [view("a", { updatedAt: 1 }), view("b", { updatedAt: 30 })] });
+  assert.deepEqual(mergeSavedViews(edited, incoming).views.map((item) => item.id), ["a", "b"]);
+});
+
+test("untouched default views never replace synced ones", () => {
+  const fresh = { views: [view("view-list", { name: "List" })] };
+  const synced = { views: [view("view-list", { name: "My table", updatedAt: 50 })], savedAt: 50 };
+  assert.equal(mergeSavedViewsValue(fresh, synced).views[0].name, "My table");
+  assert.equal(mergeSavedViewsValue(synced, fresh).views[0].name, "My table");
+});
+
+test("sync joins saved views from every replica and re-stamps the join", () => {
+  const id = JSON.stringify(["settings", "dashboardSavedViewsV1"]);
+  const mine = { [id]: { clock: 100, deviceId: "a", deleted: false, value: { views: [view("x", { name: "X mine", updatedAt: 90 }), view("y", { updatedAt: 1 })] } } };
+  const theirs = { [id]: { clock: 50, deviceId: "b", deleted: false, value: { views: [view("x", { updatedAt: 1 }), view("y", { name: "Y theirs", updatedAt: 40 })] } } };
+  const out = mergeSavedViewsEntry({ [id]: mine[id] }, [mine, theirs], "a");
+  assert.deepEqual(out[id].value.views.map((item) => item.name), ["X mine", "Y theirs"]);
+  assert.ok(out[id].clock > 100);
+  // Already joined: nothing changes.
+  const again = mergeSavedViewsEntry(out, [out, theirs], "a");
+  assert.equal(again[id], out[id]);
+});

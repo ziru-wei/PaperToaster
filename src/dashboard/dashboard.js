@@ -27,6 +27,7 @@ import {
   createDefaultSavedViews,
   createViewId,
   getNextViewName,
+  mergeSavedViews,
   moveView,
   normalizeSavedViews,
   normalizeViewName,
@@ -174,6 +175,7 @@ const state = {
   // Saved views (synced) and the one open on this device; its sort, grouping,
   // properties and filters are the working state above and below.
   savedViews: [],
+  savedViewsMeta: { savedAt: 0, orderedAt: 0, deleted: {} },
   activeViewId: "",
   viewFilters: createEmptyFilters(),
   // Papers and comparisons that match the search, before the view's filters.
@@ -821,14 +823,32 @@ async function restoreSavedViews() {
     // The three layouts become three pinned views with their current settings.
     value = createDefaultSavedViews({ viewSettings: state.viewSettings, viewProperties: state.viewProperties });
   }
-  state.savedViews = normalizeSavedViews(value, normalizeSavedView).views;
+  const { views, ...meta } = normalizeSavedViews(value, normalizeSavedView);
+  state.savedViews = views;
+  state.savedViewsMeta = meta;
   state.activeViewId = resolveActiveViewId(state.savedViews, stored[ACTIVE_VIEW_STORAGE_KEY], state.paperView);
-  if (firstRun) persistSavedViews();
+  // The default views aren't saved until something changes: written now they
+  // would look newer than the views synced from another device (say, after the
+  // extension was loaded again) and replace them.
 }
 
 let lastSavedViewsJson = "";
-function persistSavedViews() {
-  const value = { views: state.savedViews };
+// Saves the view list. `touched` views are stamped as just edited, so they
+// win when this copy merges with one from another device; `removed` views
+// are remembered as deleted, and `reordered` stamps the order.
+function persistSavedViews({ touched = [], removed = "", reordered = false } = {}) {
+  const now = Date.now();
+  const touchedIds = new Set(touched);
+  if (touchedIds.size) {
+    state.savedViews = state.savedViews.map((view) => touchedIds.has(view.id) ? { ...view, updatedAt: now } : view);
+  }
+  const meta = state.savedViewsMeta || { savedAt: 0, orderedAt: 0, deleted: {} };
+  state.savedViewsMeta = {
+    savedAt: now,
+    orderedAt: reordered ? now : meta.orderedAt,
+    deleted: removed ? { ...meta.deleted, [removed]: now } : meta.deleted
+  };
+  const value = { views: state.savedViews, ...state.savedViewsMeta };
   lastSavedViewsJson = JSON.stringify(value);
   saveDashboardPreference(SAVED_VIEWS_STORAGE_KEY, value, "saved views");
 }
@@ -836,17 +856,26 @@ function persistSavedViews() {
 // Changes save into the open view as they happen, like Notion.
 function updateActiveView(changes) {
   state.savedViews = state.savedViews.map((view) => view.id === state.activeViewId ? { ...view, ...changes } : view);
-  persistSavedViews();
+  persistSavedViews({ touched: [state.activeViewId] });
 }
 
 // Views changed on another device (through sync) or in another dashboard.
+// The two copies merge view by view; when this one had newer edits, the
+// merged list is saved back so they reach the other devices too.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local" || !Object.hasOwn(changes, SAVED_VIEWS_STORAGE_KEY)) return;
   const value = changes[SAVED_VIEWS_STORAGE_KEY].newValue;
   if (JSON.stringify(value) === lastSavedViewsJson) return;
-  const views = normalizeSavedViews(value, normalizeSavedView).views;
-  if (!views.length) return;
+  const incoming = normalizeSavedViews(value, normalizeSavedView);
+  if (!incoming.views.length) return;
+  const merged = mergeSavedViews({ views: state.savedViews, ...(state.savedViewsMeta || { savedAt: 0, orderedAt: 0, deleted: {} }) }, incoming);
+  if (!merged.views.length) return;
+  const { views, ...meta } = merged;
   state.savedViews = views;
+  state.savedViewsMeta = meta;
+  const mergedJson = JSON.stringify({ views: views.map(({ id, updatedAt }) => [id, updatedAt]), ...meta });
+  const incomingJson = JSON.stringify({ views: incoming.views.map(({ id, updatedAt }) => [id, updatedAt]), savedAt: incoming.savedAt, orderedAt: incoming.orderedAt, deleted: incoming.deleted });
+  if (mergedJson !== incomingJson) persistSavedViews();
   state.activeViewId = resolveActiveViewId(views, state.activeViewId, state.paperView);
   applyActiveView();
   renderAfterViewChange();
@@ -1590,7 +1619,7 @@ function createSavedView(type, source = null) {
   });
   const index = source ? state.savedViews.findIndex((item) => item.id === source.id) + 1 : state.savedViews.length;
   state.savedViews = [...state.savedViews.slice(0, index), view, ...state.savedViews.slice(index)];
-  persistSavedViews();
+  persistSavedViews({ touched: [view.id], reordered: true });
   selectSavedView(view.id);
   renderViewButton();
   return view.id;
@@ -1607,7 +1636,7 @@ const viewActions = {
     const nextName = normalizeViewName(name);
     if (!nextName) return;
     state.savedViews = state.savedViews.map((view) => view.id === viewId ? { ...view, name: nextName } : view);
-    persistSavedViews();
+    persistSavedViews({ touched: [viewId] });
     renderViewButton();
   },
   remove: (viewId) => {
@@ -1615,7 +1644,7 @@ const viewActions = {
     if (!view || state.savedViews.length <= 1) return;
     if (!window.confirm(`Delete the "${view.name}" view?`)) return;
     state.savedViews = state.savedViews.filter((item) => item.id !== viewId);
-    persistSavedViews();
+    persistSavedViews({ removed: viewId });
     if (state.activeViewId === viewId) {
       selectSavedView(resolveActiveViewId(state.savedViews, ""));
       return;
@@ -1625,12 +1654,12 @@ const viewActions = {
   togglePin: (viewId) => {
     if (!canPinView(state.savedViews, viewId)) return;
     state.savedViews = state.savedViews.map((view) => view.id === viewId ? { ...view, pinned: !view.pinned } : view);
-    persistSavedViews();
+    persistSavedViews({ touched: [viewId] });
     renderViewButton();
   },
   reorder: (viewId, index) => {
     state.savedViews = moveView(state.savedViews, viewId, index);
-    persistSavedViews();
+    persistSavedViews({ reordered: true });
     renderViewButton();
   },
   changeType: (viewId, type) => changeSavedViewType(viewId, type),
@@ -1643,7 +1672,7 @@ function changeSavedViewType(viewId, type) {
   const next = changeViewType(state.savedViews, viewId, type);
   if (next === state.savedViews) return;
   state.savedViews = next.map((view) => view.id === viewId ? normalizeSavedView(view) : view);
-  persistSavedViews();
+  persistSavedViews({ touched: [viewId] });
   if (viewId === state.activeViewId) {
     applyActiveView();
     renderAfterViewChange();
