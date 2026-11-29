@@ -6,11 +6,10 @@
 // - With a second screen, the panel window fills that screen and the browser
 //   window fills its own.
 // - With one screen, the two share it: browser on the left, panel on the right.
-// Then every Reader in the browser window switches to a reading layout (no
-// contents pane, two pages side by side, 110%, centered).
+// Then every Reader in the browser window switches to a reading layout sized
+// for its new shape (see applySplitLayout in reader.js).
 //
-// "Switch" swaps the two windows' places. While swapped, the Readers show one
-// page at a time, fit to width; switching back restores the reading layout.
+// "Switch" swaps the two windows' places and leaves the Readers' layout alone.
 
 import { MessageType } from "../shared/messages.js";
 import { getPoppedOutSidePanelUrl } from "../shared/side-panel-window.js";
@@ -95,10 +94,28 @@ export async function switchSplitScreen(sender) {
   await fitWindow(browserWindow, popoutBounds);
   await fitWindow(popout, browserBounds);
 
+  // The Readers keep their page layout and zoom; only the windows move.
   const switched = !(await isSwitched());
   await setSwitched(switched);
-  await applyReaderLayout(browserWindow.id, switched ? "switched" : "split");
   return { ok: true, switched };
+}
+
+// Back to the docked panel: the panel's own window closes and the browser
+// window gets its side panel again.
+export async function dockSidePanel(message, sender) {
+  const popoutId = await getSidePanelPopoutWindowId();
+  const windowId = Number.isInteger(message?.windowId) ? message.windowId : sender?.tab?.windowId;
+  if (!message?.opened && Number.isInteger(windowId) && typeof chrome.sidePanel?.open === "function") {
+    await chrome.sidePanel.open({ windowId }).catch((error) => {
+      console.debug("[Paper Toaster] Could not open the side panel", error);
+    });
+  }
+  if (popoutId) {
+    await setPopoutWindowId(null);
+    await setSwitched(false);
+    await chrome.windows.remove(popoutId).catch(() => {});
+  }
+  return { ok: true };
 }
 
 async function isSwitched() {

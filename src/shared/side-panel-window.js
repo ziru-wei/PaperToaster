@@ -48,3 +48,12 @@ export async function requestSplitScreenSwitch() {
   }
   return response;
 }
+
+// Back to the docked side panel: the panel's own window closes.
+export async function requestDockedSidePanel({ windowId = null, opened = false } = {}) {
+  const response = await chrome.runtime.sendMessage({ type: MessageType.DOCK_SIDE_PANEL, windowId, opened });
+  if (!response?.ok) {
+    throw new Error(response?.error || "Could not open the side panel.");
+  }
+  return response;
+}

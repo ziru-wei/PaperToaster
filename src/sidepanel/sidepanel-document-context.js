@@ -68,6 +68,10 @@ export function createSidePanelDocumentContext({
     if (isPoppedOutSidePanel()) {
       // In its own window the panel follows whichever browser window was used last.
       chrome.windows.onFocusChanged.addListener(handleWindowFocusChanged);
+      // Tab events can be missed (another window's tab, a paper swapped inside a
+      // Reader frame), so also check now and then that the paper shown is still
+      // the one in front in the browser window.
+      window.setInterval(checkLinkedTabChanged, 1000);
     }
     chrome.storage.onChanged.addListener(handleParsingSettingsChanged);
     // A Reader that finished loading (also one inside a page's frame) is a paper to show.
@@ -162,6 +166,38 @@ export function createSidePanelDocumentContext({
     }
     preservedViewTabId = null;
     scheduleRefreshState();
+  }
+
+  let linkedTabCheckBusy = false;
+  async function checkLinkedTabChanged() {
+    if (linkedTabCheckBusy || preservingExternalNavigation || hasPreservedView() || document.hidden) {
+      return;
+    }
+    linkedTabCheckBusy = true;
+    try {
+      const tab = await queryActiveTab();
+      if (!tab?.id || !tab.url) return;
+      const changed = tab.id !== activeTab?.id ||
+        tab.windowId !== activeTab?.windowId ||
+        tab.url !== activeTab?.rawUrl;
+      if (changed) {
+        scheduleRefreshState();
+        return;
+      }
+      // Same tab and address, but a Reader may now show another paper.
+      const reader = await chrome.runtime.sendMessage({
+        type: MessageType.GET_READER_TAB,
+        tabId: tab.id,
+        tabUrl: tab.url
+      }).catch(() => null);
+      if (reader?.sourceUrl && activeTab?.url && reader.sourceUrl !== activeTab.url) {
+        scheduleRefreshState();
+      }
+    } catch {
+      // Try again on the next tick.
+    } finally {
+      linkedTabCheckBusy = false;
+    }
   }
 
   async function handleWindowFocusChanged(windowId) {
