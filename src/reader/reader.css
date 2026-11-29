@@ -348,6 +348,35 @@ body.outline-open .reader-viewer-container {
   border: 2px solid var(--color);
   border-radius: 3px;
   background: color-mix(in srgb, var(--color) 14%, transparent);
+  /* Text inside stays selectable; the grip takes the pointer. */
+  pointer-events: none;
+}
+
+/* An area's grip: drag it into the mind map, or click it for options. */
+.pt-area-grip {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  height: 18px;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px var(--color), 0 1px 3px rgba(0, 0, 0, 0.18);
+  pointer-events: auto;
+  cursor: grab;
+}
+
+.pt-area-grip::after {
+  content: "";
+  position: absolute;
+  inset: 2px 1px;
+  background: #555;
+  mask: var(--icon) center / contain no-repeat;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+}
+
+.pt-area-grip:active {
+  cursor: grabbing;
 }
 
 /* Square brackets on both sides of the focused highlight. */
@@ -397,6 +426,7 @@ body.area-mode .pdfViewer .page {
 }
 
 body.area-mode .pt-rect,
+body.area-mode .pt-area-grip,
 body.area-mode .textLayer {
   pointer-events: none;
   user-select: none;
@@ -666,6 +696,7 @@ body.area-mode .textLayer {
 
 /* While adjusting, the text underneath is what the pointer finds. */
 body.adjusting-annotation .pt-rect,
+body.adjusting-annotation .pt-area-grip,
 body.adjusting-annotation .pt-comment,
 body.adjusting-annotation .pt-handle {
   pointer-events: none;
@@ -680,6 +711,7 @@ body.adjusting-annotation * {
 /* The pen is on: the pages take the pen; text, highlights and stickies wait. */
 body.inking .textLayer,
 body.inking .pt-rect,
+body.inking .pt-area-grip,
 body.inking .pt-comment,
 body.inking .pt-handle {
   pointer-events: none;

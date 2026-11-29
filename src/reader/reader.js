@@ -507,8 +507,20 @@ function drawPageAnnotations(pageNumber) {
       element.dataset.kind = annotation.kind;
       element.dataset.color = annotation.color;
       element.dataset.style = annotation.style;
-      element.draggable = true;
-      element.title = "Click for options · drag into the mind map";
+      if (annotation.kind === "area") {
+        // The text inside an area stays selectable (to highlight it), so the
+        // area itself lets the pointer through; it is dragged into the mind
+        // map by a grip at its top-right corner.
+        const grip = document.createElement("div");
+        grip.className = "pt-area-grip";
+        grip.draggable = true;
+        grip.title = "Drag into the mind map · click for options";
+        grip.style.setProperty("--icon", `url("${chrome.runtime.getURL("src/assets/icons/grip-vertical.svg")}")`);
+        element.append(grip);
+      } else {
+        element.draggable = true;
+        element.title = "Click for options · drag into the mind map";
+      }
       Object.assign(element.style, { left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%` });
       rects.push(element);
     }
