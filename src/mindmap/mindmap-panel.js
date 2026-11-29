@@ -2098,6 +2098,52 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     return HIGHLIGHT_COLORS.includes(node?.color) ? node.color : "none";
   }
 
+  // ⌥⌘C copies a card's look (color, light background or not, dark or light,
+  // handwritten or regular font); ⌘V pastes it onto the selected cards.
+  let copiedFormat = null;
+
+  function copyFormat() {
+    const node = state.nodes.find((item) => item.id === state.primary) || state.nodes.find((item) => state.selected.has(item.id));
+    if (!node) return;
+    copiedFormat = {
+      color: getCardColor(node),
+      tinted: Boolean(node.tinted) && node.theme !== "dark",
+      theme: !node.annotationId && node.theme === "dark" ? "dark" : "light",
+      handwritten: !node.annotationId && Boolean(node.handwritten)
+    };
+    const card = cards.querySelector(`.mindmap-card[data-node-id="${CSS.escape(node.id)}"]`);
+    card?.classList.add("format-copied");
+    setTimeout(() => card?.classList.remove("format-copied"), 600);
+  }
+
+  async function pasteFormat() {
+    if (!copiedFormat) return;
+    const format = copiedFormat;
+    const now = Date.now();
+    const putNodes = [];
+    const putAnnotations = [];
+    for (const id of getActionIds()) {
+      const node = state.nodes.find((item) => item.id === id);
+      if (!node) continue;
+      const next = { ...node, tinted: format.tinted };
+      const annotation = state.annotations.get(node.annotationId);
+      if (annotation) {
+        // A highlight's card takes the color by recoloring the highlight;
+        // underlines stay red, and a highlight always has some color.
+        if (annotation.style !== "underline" && format.color !== "none" && annotation.color !== format.color) {
+          putAnnotations.push({ ...annotation, color: format.color, updatedAt: now });
+        }
+      } else {
+        next.color = format.color === "none" ? "" : format.color;
+        next.theme = format.theme;
+        next.handwritten = format.handwritten;
+      }
+      const changed = ["tinted", "color", "theme", "handwritten"].some((key) => (next[key] || "") !== (node[key] || ""));
+      if (changed) putNodes.push({ ...next, updatedAt: now });
+    }
+    if (putNodes.length || putAnnotations.length) await commit({ putNodes, putAnnotations });
+  }
+
   // Recolors cards; a card from a highlight recolors the highlight itself,
   // so the PDF changes with it. Underlines stay red.
   async function setCardsColor(targets, color) {
@@ -2684,6 +2730,17 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       else undo();
       return;
     }
+    // event.code, since Option changes the letter a key types on a Mac.
+    if (modifier && event.altKey && event.code === "KeyC") {
+      event.preventDefault();
+      copyFormat();
+      return;
+    }
+    if (modifier && event.code === "KeyV" && copiedFormat) {
+      event.preventDefault();
+      pasteFormat();
+      return;
+    }
     if (modifier || event.altKey) return;
     const arrows = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
     if (arrows[event.key]) {
@@ -2737,15 +2794,18 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   });
   canvas.addEventListener("blur", releaseSpace);
   window.addEventListener("blur", releaseSpace);
-  // Backspace/Delete removes what is selected on the map wherever the focus
-  // went (a toolbar button, the pen kit, the page around the panel), as long
-  // as the last click was on the map and no text is being typed.
+  // Backspace/Delete (and ⌥⌘C / ⌘V for a card's look) act on what is
+  // selected on the map wherever the focus went (a toolbar button, the pen
+  // kit, the page around the panel), as long as the last click was on the
+  // map and no text is being typed.
   let lastPressInMap = false;
   document.addEventListener("pointerdown", (event) => {
     lastPressInMap = canvas.contains(event.target);
   }, true);
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Backspace" && event.key !== "Delete") return;
+    const modifier = event.metaKey || event.ctrlKey;
+    const formatKey = modifier && ((event.altKey && event.code === "KeyC") || (event.code === "KeyV" && copiedFormat));
+    if (event.key !== "Backspace" && event.key !== "Delete" && !formatKey) return;
     if (event.defaultPrevented || event.target === canvas || event.isComposing) return;
     if (!state.visible || state.view !== "map" || !lastPressInMap) return;
     const target = event.target;

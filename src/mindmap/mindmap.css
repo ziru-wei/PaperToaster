@@ -1136,3 +1136,9 @@ section.kanban-column.drop-after {
   outline-offset: 3px;
   scale: 0.94;
 }
+
+/* A card whose look was just copied (⌥⌘C) flashes a dashed ring. */
+.mindmap-card.format-copied {
+  outline: 2px dashed var(--ring);
+  outline-offset: 3px;
+}
