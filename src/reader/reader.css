@@ -482,14 +482,15 @@ body.area-mode .textLayer {
   --sticky: #fff3a8;
   position: absolute;
   box-sizing: border-box;
-  /* About as wide as a paper's margin (72pt), at any zoom. */
-  width: clamp(64px, calc(var(--total-scale-factor, 1) * 66px), 150px);
+  /* Narrower than a tight paper margin (about 0.6in), at any zoom, so that
+     with the bit hanging past the page's edge it stays off the text. */
+  width: clamp(50px, calc(var(--total-scale-factor, 1) * 46px), 112px);
   border-radius: 2px;
-  padding: 5px 7px 6px;
+  padding: 4px 6px 5px;
   color: #3f3a1e;
   background: var(--sticky);
   box-shadow: 0 1px 1px rgba(0, 0, 0, 0.08), 0 4px 10px rgba(0, 0, 0, 0.12);
-  font-size: clamp(8.5px, calc(var(--total-scale-factor, 1) * 7.5px), 12px);
+  font-size: clamp(8px, calc(var(--total-scale-factor, 1) * 6.5px), 11px);
   line-height: 1.35;
   pointer-events: auto;
   cursor: pointer;
@@ -497,12 +498,12 @@ body.area-mode .textLayer {
 
 /* Beside the margin, hanging a little past the page's edge. */
 .pt-comment.right {
-  right: -14px;
+  right: calc(-0.22 * clamp(50px, calc(var(--total-scale-factor, 1) * 46px), 112px));
   transform: rotate(1deg);
 }
 
 .pt-comment.left {
-  left: -14px;
+  left: calc(-0.22 * clamp(50px, calc(var(--total-scale-factor, 1) * 46px), 112px));
   transform: rotate(-1deg);
 }
 
@@ -517,7 +518,7 @@ body.area-mode .textLayer {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 5;
+  -webkit-line-clamp: 6;
 }
 
 /* Hovered or focused, a sticky shows the whole comment and comes forward. */
@@ -534,18 +535,26 @@ body.area-mode .textLayer {
   -webkit-line-clamp: unset;
 }
 
+/* The editor takes the text's exact place and size, so starting to edit
+   does not move or resize the sticky. Its height follows the text. */
 .pt-comment-edit {
   display: block;
   width: 100%;
+  min-height: calc(2em * 1.35);
   box-sizing: border-box;
+  margin: 0;
   border: 0;
   padding: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
   color: inherit;
   background: transparent;
   font: inherit;
+  letter-spacing: inherit;
   line-height: inherit;
   outline: none;
-  resize: vertical;
+  resize: none;
 }
 
 /* Icon buttons in the selection and highlight popovers. */

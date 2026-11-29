@@ -759,13 +759,16 @@ function drawPageComments(pageNumber, parts) {
       sticky.addEventListener("mouseup", (event) => event.stopPropagation());
       sticky.addEventListener("click", (event) => {
         event.stopPropagation();
+        // One redraw that both focuses the highlight and opens the editor;
+        // two in a row made the sticky jump.
+        state.commentEditingId = annotation.id;
         focusAnnotation(annotation.id, { notify: true, appear: true });
-        startCommentEditing(annotation.id);
       });
     }
     stickies.push({ sticky, side, top: box.top });
   }
   layer.replaceChildren(...stickies.map((item) => item.sticky));
+  layer.querySelectorAll(".pt-comment-edit").forEach(fitCommentEditor);
   // Stickies on the same side make room for each other, top to bottom.
   const pageHeight = parts.div.clientHeight || 1;
   for (const side of ["left", "right"]) {
@@ -778,7 +781,17 @@ function drawPageComments(pageNumber, parts) {
       bottom = topPx + sticky.offsetHeight;
     });
   }
-  layer.querySelector(".pt-comment-edit")?.focus({ preventScroll: true });
+  const field = layer.querySelector(".pt-comment-edit");
+  if (field && document.activeElement !== field) {
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(field.value.length, field.value.length);
+  }
+}
+
+// The editor is as tall as its text, like the note it replaces.
+function fitCommentEditor(field) {
+  field.style.height = "0px";
+  field.style.height = `${field.scrollHeight}px`;
 }
 
 function startCommentEditing(annotationId) {
@@ -792,7 +805,7 @@ function createCommentEditor(annotation) {
   field.className = "pt-comment-edit";
   field.value = annotation.note || "";
   field.placeholder = "Comment…";
-  field.rows = 3;
+  field.rows = 1;
   field.setAttribute("aria-label", "Comment");
   let done = false;
   const finish = async (save) => {
@@ -820,6 +833,7 @@ function createCommentEditor(annotation) {
       finish(false);
     }
   });
+  field.addEventListener("input", () => fitCommentEditor(field));
   field.addEventListener("blur", () => finish(true));
   return field;
 }
