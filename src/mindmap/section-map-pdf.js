@@ -91,11 +91,14 @@ async function readPageItems(pdf, pageNumber, cache) {
   return items;
 }
 
-// Finds a heading on the page its outline entry names, else on the pages around it.
-async function findHeading(pdf, entry, cache) {
-  const pages = entry.page ? [entry.page, entry.page + 1, entry.page - 1] : [];
+// Finds a heading on the page its outline entry names, else on the pages
+// nearest to it (an inferred outline's page can be off, or missing: then
+// nearest to `hint`, the page of the heading before it).
+async function findHeading(pdf, entry, cache, hint = 1) {
+  const anchor = entry.page || hint;
+  const pages = Array.from({ length: pdf.numPages }, (_, index) => index + 1)
+    .sort((left, right) => (Math.abs(left - anchor) - Math.abs(right - anchor)) || (right - left));
   for (const pageNumber of pages) {
-    if (pageNumber < 1 || pageNumber > pdf.numPages) continue;
     const found = locateHeading(await readPageItems(pdf, pageNumber, cache), entry.title, {
       page: pageNumber,
       y: pageNumber === entry.page ? entry.y : null
@@ -115,9 +118,14 @@ export async function readPaperSections(documentKey) {
     if (!outline.length) throw new SectionMapError("Could not find this paper's section headings.");
     const selection = selectMainSections(outline);
     const cache = new Map();
+    let hint = 1;
     for (const section of selection.sections) {
-      section.found = await findHeading(pdf, section, cache);
-      for (const child of section.children) child.found = await findHeading(pdf, child, cache);
+      section.found = await findHeading(pdf, section, cache, hint);
+      hint = section.found?.rects[0]?.page || hint;
+      for (const child of section.children) {
+        child.found = await findHeading(pdf, child, cache, hint);
+        hint = child.found?.rects[0]?.page || hint;
+      }
     }
     return selection;
   } finally {

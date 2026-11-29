@@ -100,3 +100,27 @@ test("section cards: cyan sections under the title, gray subsections under their
   assert.equal(again.putNodes.length, 0);
   assert.equal(again.putAnnotations.length, 0);
 });
+
+test("run-in headings, outline titles that differ near the end, and wraps beside the other column", () => {
+  const runIn = locateHeading([
+    item("4.1", 54, 500, 10, 14, "Times-Bold"),
+    item("Participants. We recruited twelve people from campus.", 72, 500, 10, 220)
+  ], "4.1 Participants");
+  assert.ok(runIn);
+  assert.equal(runIn.text, "4.1 Participants");
+  assert.ok(runIn.rects[0].x2 < 72 + 220 / 2, "the highlight stops at the heading");
+
+  const longer = locateHeading([item("3 Designing AgentHand: An Overview of the System", 54, 600, 12, 260, "Bold")],
+    "3 Designing AgentHand: Overview");
+  assert.ok(longer);
+
+  const wrapped = locateHeading([
+    item("3.2 Interaction Techniques for", 54, 500, 10),
+    item("other column body text", 316, 495, 10),
+    item("Large Displays", 54, 488, 10)
+  ], "3.2 Interaction Techniques for Large Displays");
+  assert.equal(wrapped.rects.length, 2);
+
+  // A word inside body text is not a heading, even loosely.
+  assert.equal(locateHeading([item("as the participants said in the study,", 54, 500)], "Participants"), null);
+});

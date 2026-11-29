@@ -182,55 +182,82 @@ function median(values) {
   return sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
 }
 
+// Tries the strictest reading first: the heading as its own text run(s). Then,
+// for headings that run into their paragraph ("Participants. We recruited…")
+// or whose outline title differs a little from the printed one, looser ones.
 export function locateHeading(items, title, { page = 1, y = null } = {}) {
-  const target = core(title);
-  if (!target) return null;
+  const fullTarget = core(title);
+  if (!fullTarget) return null;
   const lines = groupLines(items || []);
   if (!lines.length) return null;
   const bodySize = median((items || []).filter((item) => item.str?.trim()).map((item) => item.size));
-  let best = null;
 
-  const consider = (runItems, lineIndexes) => {
-    const { text, owners, starts, ends } = indexItems(runItems);
-    let from = text.indexOf(target);
-    while (from >= 0) {
-      const to = from + target.length;
-      // A heading is its own text run(s): the match starts and ends on run boundaries.
-      if (starts.has(from) && ends.has(to)) {
-        let first = owners[from];
-        const lastItem = owners[to - 1];
-        // Numbering just before ("3", "3.1") belongs to the heading.
-        const before = runItems[first - 1];
-        if (before && isNumberingText(before.str) && before.x < runItems[first].x) first -= 1;
-        const covered = runItems.slice(first, lastItem + 1);
-        const size = Math.max(...covered.map((item) => item.size));
-        let score = 0;
-        if (bodySize && size > bodySize * 1.05) score += 3;
-        if (/bold|black|heavy|semibold|medium/i.test(covered.map((item) => item.fontName || "").join(" "))) score += 1;
-        // It starts its line (or its column): nothing just before it on the line.
-        const previous = runItems[first - 1];
-        if (!previous || covered[0].x - (previous.x + previous.width) > size * 2) score += 2;
-        if (Number.isFinite(y)) score -= Math.min(4, Math.abs(covered[0].y - y) / 100);
-        score -= lineIndexes.length - 1;
-        if (!best || score > best.score) best = { score, covered };
-      }
-      from = text.indexOf(target, from + 1);
-    }
-  };
-
+  const runs = [];
   lines.forEach((line, index) => {
-    consider(line.items, [index]);
-    // A heading that wraps onto a second line.
-    const next = lines[index + 1];
-    if (next && line.y - next.y <= Math.max(line.size, next.size) * 1.8) {
-      consider([...line.items, ...next.items], [index, index + 1]);
+    runs.push({ items: line.items, lines: 1 });
+    // A heading that wraps onto a second line (in two columns, the next line
+    // by height may be the other column's, so look a few lines down).
+    for (const next of lines.slice(index + 1, index + 4)) {
+      if (line.y - next.y > Math.max(line.size, next.size) * 1.8) break;
+      runs.push({ items: [...line.items, ...next.items], lines: 2 });
     }
   });
+
+  const search = (target, { looseEnd }) => {
+    let best = null;
+    for (const run of runs) {
+      const runItems = run.items;
+      const { text, owners, starts, ends } = indexItems(runItems);
+      let from = text.indexOf(target);
+      while (from >= 0) {
+        const to = from + target.length;
+        if (starts.has(from) && (looseEnd || ends.has(to))) {
+          let first = owners[from];
+          const lastItem = owners[to - 1];
+          const before = runItems[first - 1];
+          // Numbering just before ("3", "3.1") belongs to the heading.
+          if (before && isNumberingText(before.str) && before.x < runItems[first].x) first -= 1;
+          const covered = runItems.slice(first, lastItem + 1);
+          const size = Math.max(...covered.map((item) => item.size));
+          let score = 0;
+          if (bodySize && size > bodySize * 1.05) score += 3;
+          if (/bold|black|heavy|semibold|medium/i.test(covered.map((item) => item.fontName || "").join(" "))) score += 1;
+          // It starts its line (or its column): nothing just before it on the line.
+          const previous = runItems[first - 1];
+          if (!previous || covered[0].x - (previous.x + previous.width) > size * 2) score += 2;
+          else if (looseEnd) score -= 3;
+          if (ends.has(to)) score += 1;
+          if (Number.isFinite(y)) score -= Math.min(4, Math.abs(covered[0].y - y) / 100);
+          score -= run.lines - 1;
+          // When the match ends inside a run, the highlight stops where the heading does.
+          const last = runItems[lastItem];
+          const lastText = normalizeHeadingText(last.str);
+          const lastStart = owners.indexOf(lastItem);
+          const share = ends.has(to) || !lastText ? 1 : Math.min(1, (to - lastStart) / lastText.length);
+          if (!best || score > best.score) best = { score, covered, share, exact: ends.has(to) };
+        }
+        from = text.indexOf(target, from + 1);
+      }
+    }
+    // A loose match must still look like a heading: starting its line, or set larger or bold.
+    if (best && looseEnd && best.score < 1) return null;
+    return best;
+  };
+
+  let best = search(fullTarget, { looseEnd: false }) || search(fullTarget, { looseEnd: true });
+  // An outline title can differ from the printed heading near its end
+  // ("Design of AgentHand" printed as "Design of AgentHand: Overview", or the
+  // other way round): match its start.
+  if (!best && fullTarget.length >= 16) {
+    best = search(fullTarget.slice(0, Math.max(12, Math.round(fullTarget.length * 0.6))), { looseEnd: true });
+    if (best) best.exact = false;
+  }
   if (!best) return null;
 
   const rects = [];
-  for (const item of best.covered) {
+  best.covered.forEach((item, index) => {
     const rect = { page, ...itemRect(item) };
+    if (index === best.covered.length - 1 && best.share < 1) rect.x2 = item.x + item.width * best.share;
     const line = rects.find((other) => Math.abs((other.y1 + other.y2) / 2 - (rect.y1 + rect.y2) / 2) <= item.size * 0.35);
     if (line) {
       line.x1 = Math.min(line.x1, rect.x1);
@@ -240,8 +267,10 @@ export function locateHeading(items, title, { page = 1, y = null } = {}) {
     } else {
       rects.push(rect);
     }
-  }
-  const text = best.covered.map((item) => item.str).join(" ").replace(/\s+/g, " ").trim();
+  });
+  const printed = best.covered.map((item) => item.str).join(" ").replace(/\s+/g, " ").trim();
+  // A heading cut out of a longer run is named by its outline title.
+  const text = best.exact ? printed : String(title || "").replace(/\s+/g, " ").trim();
   return { text, rects };
 }
 
