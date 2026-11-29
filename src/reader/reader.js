@@ -122,7 +122,8 @@ linkService.setViewer(pdfViewer);
 const citationPreviews = attachCitationPreviews({
   container: elements.container,
   linkService,
-  iconUrl: (icon) => chrome.runtime.getURL(`src/assets/icons/${icon}.svg`)
+  iconUrl: (icon) => chrome.runtime.getURL(`src/assets/icons/${icon}.svg`),
+  getPaper: () => ({ documentKey, title: state.title, url: sourceUrl || "" })
 });
 
 // ---------------------------------------------------------------- loading

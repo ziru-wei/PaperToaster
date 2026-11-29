@@ -1,21 +1,25 @@
-// The to-read list: every red underline becomes one Markdown file in a visible
+// The to-read list: every reference ticked in a citation card (see
+// src/storage/to-read-references.js) becomes one Markdown file in a visible
 // Google Drive folder, "Paper Toaster To-read". An agent reads the folder, sends
-// the user what each line cites, and marks the file `pushed: true`. `read` is
-// the user's: ticked in the mind map's Kanban, written here, and the agent goes
-// back to unread lines once nothing is left to push.
+// the user the cited paper, and marks the file `pushed: true`.
 //
-// The library (the hidden sync replicas) stays the source of truth; this folder
-// is a copy written for the agent. Paper Toaster rewrites a file only when its
-// underline (or its paper) changed, and always keeps the `pushed` value it
-// finds there. Files stay when their underline is deleted, and a file the user
-// put in the trash is not written again.
+// The synced setting stays the source of truth; this folder is a copy written
+// for the agent. Paper Toaster rewrites a file only when its reference changed,
+// and always keeps the `pushed` value it finds there. Unticking a reference
+// moves its file to the trash; ticking it again brings it back. A file the
+// user put in the trash themselves is not written again.
+//
+// Red underlines used to fill this folder; their files stay where they are.
+
+import { TO_READ_REFERENCES_KEY, listCheckedReferences, normalizeToReadReferences } from "../storage/to-read-references.js";
+import { entryId } from "./sync-model.js";
 
 const DRIVE_URL = "https://www.googleapis.com/drive/v3/files";
 const UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 export const TO_READ_FOLDER_NAME = "Paper Toaster To-read";
 export const TO_READ_STATE_KEY = "toReadExportStateV1";
-// { [annotationId]: true } for every underline the agent has pushed.
+// { [referenceId]: true } for every reference the agent has pushed.
 export const TO_READ_PUSHED_KEY = "toReadPushedV1";
 
 // --- Markdown -------------------------------------------------------------
@@ -29,37 +33,47 @@ function isoSeconds(time) {
   return Number.isNaN(date.getTime()) ? "" : date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-export function buildToReadMarkdown({ annotation, paper, pushed = false }) {
-  const lines = ["---", `paper: ${yamlString(paper.title || "Untitled paper")}`];
-  if (paper.url) lines.push(`paper_url: ${yamlString(paper.url)}`);
+export function getReferenceLink(reference) {
+  if (reference.doi) return `https://doi.org/${reference.doi}`;
+  if (reference.arxiv) return `https://arxiv.org/abs/${reference.arxiv}`;
+  return reference.url || "";
+}
+
+export function buildToReadMarkdown({ reference, pushed = false }) {
+  const lines = ["---", `title: ${yamlString(reference.title || "Untitled reference")}`];
+  if (reference.authors?.length) lines.push(`authors: ${yamlString(reference.authors.join(", "))}`);
+  if (reference.year) lines.push(`year: ${Number(reference.year)}`);
+  if (reference.venue) lines.push(`venue: ${yamlString(reference.venue)}`);
+  if (reference.doi) lines.push(`doi: ${yamlString(reference.doi)}`);
+  if (reference.arxiv) lines.push(`arxiv: ${yamlString(reference.arxiv)}`);
+  const link = getReferenceLink(reference);
+  if (link) lines.push(`url: ${yamlString(link)}`);
+  lines.push(`cited_in: ${yamlString(reference.paperTitle || "Untitled paper")}`);
+  if (reference.paperUrl) lines.push(`cited_in_url: ${yamlString(reference.paperUrl)}`);
   lines.push(
-    `page: ${Number(annotation.page) || 1}`,
-    `created: ${isoSeconds(annotation.createdAt)}`,
+    `created: ${isoSeconds(reference.createdAt)}`,
     `pushed: ${pushed ? "true" : "false"}`,
-    `read: ${annotation.read === true ? "true" : "false"}`,
     "---",
     "",
-    String(annotation.text || "").trim()
+    String(reference.text || "").trim()
   );
-  const note = String(annotation.note || "").trim();
-  if (note) lines.push("", `Note: ${note}`);
   return `${lines.join("\n")}\n`;
 }
 
 // `pushed` from a file's YAML front matter; true/yes in any case counts.
 export function parsePushed(markdown) {
-  const match = String(markdown || "").match(/^﻿?---\r?\n([\s\S]*?)\r?\n---/);
+  const match = String(markdown || "").match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/);
   if (!match) return false;
   const value = match[1].match(/^pushed:\s*["']?([^"'\r\n#]*?)["']?\s*(#.*)?$/mi)?.[1] || "";
   return /^(true|yes|y|on)$/i.test(value.trim());
 }
 
 // What the file shows besides `pushed`; a change means the file is rewritten.
-export function getSourceHash(annotation, paper) {
+export function getSourceHash(reference) {
   const text = JSON.stringify([
-    annotation.text || "", annotation.note || "", annotation.page || 1, annotation.createdAt || 0,
-    annotation.read === true,
-    paper.title || "", paper.url || ""
+    reference.title || "", reference.authors || [], reference.year || null, reference.venue || "",
+    reference.doi || "", reference.arxiv || "", reference.url || "", reference.text || "",
+    reference.paperTitle || "", reference.paperUrl || "", reference.createdAt || 0
   ]);
   let hash = 2166136261;
   for (let index = 0; index < text.length; index += 1) {
@@ -69,45 +83,30 @@ export function getSourceHash(annotation, paper) {
   return (hash >>> 0).toString(36);
 }
 
-export function getToReadFileName(annotation) {
-  const date = isoSeconds(annotation.createdAt).slice(0, 10);
-  const words = String(annotation.text || "underline")
+export function getToReadFileName(reference) {
+  const date = isoSeconds(reference.createdAt).slice(0, 10);
+  const words = String(reference.title || reference.text || "reference")
     .replace(/[\\/:*?"<>|#\r\n\t]+/g, " ")
     .trim()
     .split(/\s+/)
-    .slice(0, 8)
+    .slice(0, 10)
     .join(" ")
-    .slice(0, 70);
-  return `${date} ${words || "underline"}.md`.trim();
+    .slice(0, 80);
+  return `${date} ${words || "reference"}.md`.trim();
 }
 
 // --- From the synced records ------------------------------------------------
 
-// The underlines and their papers, from the merged sync entries.
-export function collectUnderlines(entries) {
-  const papers = new Map();
-  const maps = new Map();
-  const underlines = [];
-  for (const [id, entry] of Object.entries(entries || {})) {
-    if (!entry || entry.deleted) continue;
-    let store;
-    let key;
-    try { [store, key] = JSON.parse(id); } catch { continue; }
-    if (store === "papers") papers.set(key, entry.value || {});
-    else if (store === "mindMaps") maps.set(key, entry.value || {});
-    else if (store === "paperAnnotations" && entry.value?.style === "underline" && entry.value.kind !== "area") {
-      underlines.push(entry.value);
-    }
-  }
-  return underlines
-    .filter((annotation) => annotation.id && String(annotation.text || "").trim())
-    .map((annotation) => {
-      const key = annotation.documentKey || "";
-      const record = papers.get(key) || {};
-      const title = record.title || maps.get(key)?.rootTitle || "";
-      const url = /^https?:/i.test(key) ? key : (/^https?:/i.test(record.url || "") ? record.url : "");
-      return { annotation, paper: { title, url } };
-    });
+// The ticked references (and the unticked ones, to trash their files) from
+// the merged sync entries.
+export function collectReferences(entries) {
+  const entry = entries?.[entryId("settings", TO_READ_REFERENCES_KEY)];
+  const value = entry && !entry.deleted ? entry.value : null;
+  const all = Object.values(normalizeToReadReferences(value).references);
+  return {
+    checked: listCheckedReferences(value).filter((reference) => reference.text || reference.title),
+    removed: all.filter((reference) => reference.removed).map((reference) => reference.id)
+  };
 }
 
 // --- Drive ------------------------------------------------------------------
@@ -173,47 +172,64 @@ async function writeNote(client, { fileId = "", folderId = "", name, markdown, a
   return response.json();
 }
 
-// Brings the folder in line with the underlines, and the `pushed` values back.
+// Brings the folder in line with the ticked references, and the `pushed` values back.
 export async function syncToReadFolder(client, entries, storage = chrome.storage.local) {
   const stored = (await storage.get(TO_READ_STATE_KEY))[TO_READ_STATE_KEY] || {};
-  // { [annotationId]: { modifiedTime, pushed } } as last read from Drive.
+  // { [referenceId]: { modifiedTime, pushed, trashedByUs } } as last read from Drive.
   const known = { ...(stored.files || {}) };
-  const underlines = collectUnderlines(entries);
+  const { checked, removed } = collectReferences(entries);
   const files = await listNoteFiles(client);
-  const byAnnotation = new Map();
+  const byReference = new Map();
   for (const file of files) {
     const id = file.appProperties?.annotationId;
-    if (id && !byAnnotation.has(id)) byAnnotation.set(id, file);
+    if (id && !byReference.has(id)) byReference.set(id, file);
   }
 
   let read = 0;
-  for (const [annotationId, file] of byAnnotation) {
-    if (file.trashed || known[annotationId]?.modifiedTime === file.modifiedTime) continue;
-    known[annotationId] = { modifiedTime: file.modifiedTime, pushed: parsePushed(await readText(client, file.id)) };
+  for (const [referenceId, file] of byReference) {
+    if (file.trashed || known[referenceId]?.modifiedTime === file.modifiedTime) continue;
+    known[referenceId] = { ...known[referenceId], modifiedTime: file.modifiedTime, pushed: parsePushed(await readText(client, file.id)) };
     read += 1;
   }
 
   // The folder is there from the start, so the agent can be pointed at it
-  // before the first underline.
-  let folderId = (await findFolder(client)) || (await createFolder(client));
+  // before the first reference.
+  const folderId = (await findFolder(client)) || (await createFolder(client));
   let written = 0;
-  for (const { annotation, paper } of underlines) {
-    const file = byAnnotation.get(annotation.id);
-    if (file?.trashed) continue;
-    const sourceHash = getSourceHash(annotation, paper);
-    if (file && file.appProperties?.sourceHash === sourceHash) continue;
+  for (const reference of checked) {
+    let file = byReference.get(reference.id);
+    if (file?.trashed) {
+      // Only a file this sync trashed (the reference was unticked) comes back.
+      if (!known[reference.id]?.trashedByUs) continue;
+      await setTrashed(client, file.id, false);
+      file = { ...file, trashed: false };
+    }
+    const sourceHash = getSourceHash(reference);
+    if (file && file.appProperties?.sourceHash === sourceHash) {
+      if (known[reference.id]?.trashedByUs) known[reference.id] = { ...known[reference.id], trashedByUs: false };
+      continue;
+    }
     // Rewrites keep what the file says now, so a fresh `pushed: true` stays.
     const pushed = file ? parsePushed(await readText(client, file.id)) : false;
     const result = await writeNote(client, {
       fileId: file?.id,
       folderId,
-      name: getToReadFileName(annotation),
-      markdown: buildToReadMarkdown({ annotation, paper, pushed }),
-      annotationId: annotation.id,
+      name: getToReadFileName(reference),
+      markdown: buildToReadMarkdown({ reference, pushed }),
+      annotationId: reference.id,
       sourceHash
     });
-    known[annotation.id] = { modifiedTime: result.modifiedTime || "", pushed };
+    known[reference.id] = { modifiedTime: result.modifiedTime || "", pushed, trashedByUs: false };
     written += 1;
+  }
+
+  let trashed = 0;
+  for (const referenceId of removed) {
+    const file = byReference.get(referenceId);
+    if (!file || file.trashed) continue;
+    await setTrashed(client, file.id, true);
+    known[referenceId] = { ...known[referenceId], trashedByUs: true };
+    trashed += 1;
   }
 
   const pushedMap = Object.fromEntries(Object.entries(known).filter(([, value]) => value?.pushed).map(([id]) => [id, true]));
@@ -221,7 +237,15 @@ export async function syncToReadFolder(client, entries, storage = chrome.storage
     [TO_READ_STATE_KEY]: { folderId, files: known, error: "", needsAccess: false, syncedAt: Date.now() },
     [TO_READ_PUSHED_KEY]: pushedMap
   });
-  return { read, written, folderId };
+  return { read, written, trashed, folderId };
+}
+
+async function setTrashed(client, fileId, trashed) {
+  await client.request(`${DRIVE_URL}/${encodeURIComponent(fileId)}?fields=id`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json; charset=UTF-8" },
+    body: JSON.stringify({ trashed })
+  });
 }
 
 export async function markToReadNeedsAccess(storage = chrome.storage.local, error = "") {

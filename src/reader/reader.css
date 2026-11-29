@@ -908,3 +908,22 @@ body.inking .textLayer {
   margin: 8px 0 0;
   color: #8a8a8a;
 }
+
+/* "Add to To-read folder" in a citation card. */
+.reader-cite-popover .cite-to-read {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  color: #404040;
+  cursor: pointer;
+  user-select: none;
+}
+
+.reader-cite-popover .cite-to-read input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: #e5484d;
+  cursor: pointer;
+}

@@ -1783,10 +1783,12 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     page.textContent = `p.${annotation.page}`;
     footer.append(page);
     if (annotation.style === "underline") {
-      // Pushed is the to-read agent's (from Drive); Read is the user's.
+      // Read is the user's. "Pushed" shows only on underlines the to-read
+      // agent handled back when underlines filled the folder (citation cards
+      // fill it now).
       const pushed = state.pushed.has(annotation.id);
-      const badge = el("span", `kanban-item-pushed${pushed ? " pushed" : ""}`);
-      badge.textContent = pushed ? "Pushed" : "Not pushed";
+      const badge = el("span", "kanban-item-pushed pushed");
+      badge.textContent = "Pushed";
       const read = el("button", `kanban-item-read${annotation.read ? " checked" : ""}`);
       read.type = "button";
       read.textContent = "Read";
@@ -1795,7 +1797,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         event.stopPropagation();
         void commit({ putAnnotations: [{ ...annotation, read: !annotation.read, updatedAt: Date.now() }] });
       });
-      page.after(badge, read);
+      if (pushed) page.after(badge, read);
+      else page.after(read);
     }
     const actions = el("div", "kanban-item-actions");
     footer.append(actions);
