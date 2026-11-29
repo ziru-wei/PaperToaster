@@ -277,3 +277,14 @@ test("a dragged card moves with its subtree; its siblings and parent stay", () =
     assert.equal(moved.offsets.get("b"), offset);
   }
 });
+
+test("cards of one level line up in one column", () => {
+  const children = { "": ["a", "b"], a: ["a1"], b: ["b1"], a1: [], b1: [] };
+  const widths = { "": 80, a: 60, b: 140, a1: 50, b1: 90 };
+  const layout = layoutMindMap({ rootId: "", getChildren: (id) => children[id], getSize: (id) => ({ width: widths[id], height: 30 }) });
+  const box = (id) => layout.boxes.get(id);
+  assert.equal(box("a").x, box("b").x);
+  assert.equal(box("a1").x, box("b1").x);
+  // The next column starts after the widest card of the level before.
+  assert.ok(box("a1").x >= box("b").x + 140);
+});

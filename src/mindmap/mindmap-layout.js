@@ -1,5 +1,7 @@
 // Places a mind map's cards: the root on the left, each card's children in a
 // column to its right, every card centered on the block its children take up.
+// Cards of one level share a column: they line up on its left edge, and the
+// column is as wide as its widest card.
 // Pure geometry, so it runs the same in the panel and in tests.
 //
 // getOffset(id) (optional) is how far a card was dragged up (-) or down (+)
@@ -40,15 +42,26 @@ export function layoutMindMap({ rootId, getChildren, getSize, getOffset = () => 
   };
   measure(rootId);
 
+  // Each level's column: the widest card at that level sets where the next starts.
+  const columnWidths = [];
+  const measureColumns = (id, depth) => {
+    columnWidths[depth] = Math.max(columnWidths[depth] || 0, getSize(id).width);
+    getChildren(id).forEach((child) => measureColumns(child, depth + 1));
+  };
+  measureColumns(rootId, 0);
+  const columnX = [padding];
+  for (let depth = 1; depth < columnWidths.length; depth += 1) columnX[depth] = columnX[depth - 1] + columnWidths[depth - 1] + hGap;
+
   const boxes = new Map();
   const links = [];
-  const place = (id, x, centerY) => {
+  const place = (id, depth, centerY) => {
+    const x = columnX[depth];
     const size = getSize(id);
     const box = { x, y: centerY - size.height / 2, width: size.width, height: size.height };
     boxes.set(id, box);
     const centers = childCenters.get(id) || [];
     getChildren(id).forEach((child, index) => {
-      place(child, x + size.width + hGap, centerY + centers[index] + offsets.get(child));
+      place(child, depth + 1, centerY + centers[index] + offsets.get(child));
       const childBox = boxes.get(child);
       links.push({
         from: id,
@@ -60,7 +73,7 @@ export function layoutMindMap({ rootId, getChildren, getSize, getOffset = () => 
       });
     });
   };
-  place(rootId, padding, padding - extents.get(rootId).top);
+  place(rootId, 0, padding - extents.get(rootId).top);
 
   let width = 0;
   let height = 0;
