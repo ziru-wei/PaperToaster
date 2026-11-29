@@ -1,6 +1,7 @@
 import { GOOGLE_ALL_SCOPES, GoogleDriveClient, getGoogleToken, isGoogleSyncConfigured } from "./google-drive-client.js";
-import { captureChanges, mergeEntries, pruneDeletedParents, SYNC_SETTINGS_KEYS, pickSettings, stableJson } from "./sync-model.js";
+import { captureChanges, entryId, mergeEntries, pruneDeletedParents, SYNC_SETTINGS_KEYS, pickSettings, stableJson } from "./sync-model.js";
 import { readSyncSnapshot, applySyncEntries } from "./sync-store.js";
+import { SAVED_VIEWS_STORAGE_KEY, mergeSavedViewsValue } from "../dashboard/saved-views.js";
 import { fetchLocalPdfFromDrive, syncLocalPdfs } from "./pdf-sync.js";
 import { markToReadNeedsAccess, syncToReadFolder } from "./to-read-export.js";
 
@@ -105,7 +106,11 @@ async function syncWithClient(client, account) {
     const pendingRevision = (await getGoogleSyncStatus()).pendingRevision || "";
     const snapshot = await readSyncSnapshot(account.id);
     const local = captureChanges(snapshot.previous, snapshot.current, deviceId);
-    const merged = pruneDeletedParents(pruneDeletedParents(mergeEntries(local, ...remote.map((replica) => replica.entries))));
+    const merged = mergeSavedViewsEntry(
+      pruneDeletedParents(pruneDeletedParents(mergeEntries(local, ...remote.map((replica) => replica.entries)))),
+      [local, ...remote.map((replica) => replica.entries)],
+      deviceId
+    );
     const applied = await applySyncEntries(account.id, snapshot, merged);
     if (!applied) continue;
     if (applied.recordsChanged || applied.settingsChanged) {
@@ -242,4 +247,22 @@ export async function handleGoogleSyncMessage(message, sender) {
     case "GOOGLE_SYNC_APPLIED": return { ok: true };
     default: throw new Error("Unknown Google sync request.");
   }
+}
+
+// The saved views are one setting, but two devices often edit different
+// views between syncs. Rather than keep only the newest copy, join every
+// replica's copy view by view (each view keeps its latest edit). A join that
+// differs from the newest copy gets a new revision so it spreads to the rest.
+export function mergeSavedViewsEntry(merged, replicas, deviceId) {
+  const id = entryId("settings", SAVED_VIEWS_STORAGE_KEY);
+  const winner = merged[id];
+  if (!winner || winner.deleted) return merged;
+  let value = winner.value;
+  for (const entries of replicas) {
+    const entry = entries[id];
+    if (entry && !entry.deleted && entry !== winner) value = mergeSavedViewsValue(value, entry.value);
+  }
+  if (stableJson(value) === stableJson(winner.value)) return merged;
+  const clock = Math.max(Date.now(), ...replicas.map((entries) => entries[id]?.clock || 0)) + 1;
+  return { ...merged, [id]: { clock, deviceId, deleted: false, value } };
 }

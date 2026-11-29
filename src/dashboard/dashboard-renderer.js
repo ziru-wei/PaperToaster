@@ -1,3 +1,4 @@
+import { attachShortNoteEditor } from "./short-note-editor.js";
 import {
   createPaperCheckboxControl,
   createPaperLabelControl,
@@ -1367,6 +1368,7 @@ function createPaperCard({
   onUpdatePaperGroup,
   onRenamePaperGroup,
   onDeletePaperGroup,
+  onUpdatePaperShortNote,
   groupOptions,
   libraryView,
   paperView,
@@ -1441,6 +1443,11 @@ function createPaperCard({
         byline.textContent = byline.textContent ? `${byline.textContent} · ${content}` : content;
         return;
       }
+      if (property.id === "shortNote") {
+        // Edited right on the card; an empty note shows its placeholder on hover.
+        main.append(createCardShortNote(paper, onUpdatePaperShortNote, wrapOptions));
+        return;
+      }
       if (PAPER_CARD_TEXT_PROPERTIES.has(property.id)) {
         if (!content) return;
         const line = document.createElement("p");
@@ -1495,6 +1502,32 @@ function createPaperCard({
   }
   card.append(main);
   return card;
+}
+
+function createCardShortNote(paper, onUpdatePaperShortNote, wrapOptions) {
+  const line = document.createElement("p");
+  line.className = "paper-card-property paper-card-property-shortNote with-icon paper-short-note-cell";
+  line.dataset.documentKey = paper.documentKey;
+  line.dataset.editKey = "shortNote";
+  const text = document.createElement("span");
+  text.className = "paper-card-property-text paper-short-note-text";
+  line.append(createPaperPropertyIcon("shortNote", "paper-card-property-icon"), text);
+  const editor = attachShortNoteEditor(text, {
+    value: paper.shortNote || "",
+    placeholder: "Add a short note",
+    maxLength: PAPER_SHORT_NOTE_MAX_CHARS,
+    onSave: (next) => onUpdatePaperShortNote?.(paper, next),
+    onEditingChange: (editing) => line.classList.toggle("editing", editing)
+  });
+  line.classList.toggle("empty", !paper.shortNote);
+  line.addEventListener("click", (event) => {
+    if (event.shiftKey || editor.isEditing() || event.target === text) return;
+    event.stopPropagation();
+    editor.startEditing();
+  });
+  shortNoteEditors.set(line, editor);
+  applyCardWrap(line, "shortNote", wrapOptions);
+  return line;
 }
 
 // A card's footer reads star, mind map, the values it has, and last the "+"
@@ -2382,16 +2415,35 @@ function createPaperListTitle(paper) {
   return title;
 }
 
+// Edited in place like the card's note: same wrapping, Shift+Enter for a
+// new line, "- " for bullets.
 function createShortNoteCell(paper, onUpdatePaperShortNote) {
-  return createInlineTextCell({
-    paper,
-    editKey: "shortNote",
-    className: "paper-list-cell-shortNote",
+  const cell = document.createElement("div");
+  cell.className = "paper-list-cell paper-list-cell-shortNote paper-short-note-cell";
+  cell.dataset.documentKey = paper.documentKey;
+  cell.dataset.editKey = "shortNote";
+  const text = document.createElement("span");
+  text.className = "paper-short-note-text";
+  cell.append(text);
+  const editor = attachShortNoteEditor(text, {
     value: paper.shortNote || "",
     placeholder: "Short note",
     maxLength: PAPER_SHORT_NOTE_MAX_CHARS,
-    onSave: (text) => onUpdatePaperShortNote?.(paper, text)
+    onSave: (next) => onUpdatePaperShortNote?.(paper, next),
+    onEditingChange: (editing) => {
+      cell.classList.toggle("editing", editing);
+      if (!editing) cell.classList.toggle("empty", !text.textContent);
+    }
   });
+  cell.classList.toggle("empty", !paper.shortNote);
+  // A click anywhere in the cell edits, not only on the text.
+  cell.addEventListener("click", (event) => {
+    if (event.shiftKey || editor.isEditing() || event.target === text) return;
+    event.stopPropagation();
+    editor.startEditing();
+  });
+  shortNoteEditors.set(cell, editor);
+  return cell;
 }
 
 // A list cell edited in place: click to type, Enter or blur saves, Escape cancels.
@@ -2483,6 +2535,20 @@ function createInlineTextCell({ paper, editKey, className, value: initialValue, 
 // Dashboard refreshes rebuild every row, so an in-progress short-note edit is
 // carried over to the rebuilt cell instead of being dropped mid-typing.
 function captureShortNoteEdit(container) {
+  const editable = container.querySelector(".paper-short-note-editable.editing");
+  const editableCell = editable?.closest(".paper-short-note-cell");
+  const editableEditor = editableCell ? shortNoteEditors.get(editableCell) : null;
+  if (editableEditor) {
+    const edit = {
+      documentKey: editableCell.dataset.documentKey,
+      editKey: editableCell.dataset.editKey,
+      draft: editableEditor.getDraft(),
+      caret: editableEditor.getCaret(),
+      editor: editableEditor
+    };
+    editableEditor.detach();
+    return edit;
+  }
   const input = container.querySelector(".paper-short-note-input");
   const cell = input?.closest(".paper-short-note-cell");
   if (!cell) {
@@ -2663,7 +2729,7 @@ function normalizeTitleForDisplay(title) {
 
 function isCardActionIgnored(target) {
   return Boolean(target?.closest?.(
-    ".paper-star, .paper-group-control, .paper-short-note-input, .paper-select-checkbox"
+    ".paper-star, .paper-group-control, .paper-short-note-input, .paper-short-note-editable, .paper-list-cell-shortNote, .paper-card-property-shortNote, .paper-select-checkbox"
   ));
 }
 

@@ -3017,3 +3017,56 @@ body.paper-list-resizing {
   mask: url("../assets/icons/settings.svg") center / contain no-repeat;
   -webkit-mask: url("../assets/icons/settings.svg") center / contain no-repeat;
 }
+
+/* ---- Short notes edited in place (cards and list cells) ---- */
+.paper-short-note-editable {
+  min-width: 1ch;
+  cursor: text;
+  outline: none;
+}
+
+/* Wrapped notes keep their line breaks and bullets, as they were typed. */
+.paper-card-property-shortNote.wrap .paper-short-note-text,
+.paper-short-note-cell.wrap .paper-short-note-text {
+  white-space: pre-wrap;
+}
+
+/* While editing, every line shows, whatever the wrap setting. */
+.paper-short-note-editable.editing {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: pre-wrap;
+  /* Same font and color as the note at rest: only a faint ring shows it is being edited. */
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px rgba(82, 82, 82, 0.1);
+}
+
+.paper-card-property-shortNote.editing {
+  align-items: flex-start;
+  white-space: normal;
+}
+
+.paper-card-property-shortNote.editing .paper-card-property-icon {
+  margin-top: 1.5px;
+}
+
+.paper-list-cell-shortNote.editing {
+  padding-block: 2px;
+}
+
+/* An empty note on a card: a placeholder on hover that a click turns into the note. */
+.paper-card-property-shortNote.empty .paper-short-note-text:not(.editing)::before {
+  color: rgba(82, 82, 82, 0.32);
+  content: attr(data-placeholder);
+}
+
+.paper-card-property-shortNote.empty:not(.editing) {
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+
+.paper-card:hover .paper-card-property-shortNote.empty,
+.paper-card:focus-within .paper-card-property-shortNote.empty {
+  opacity: 1;
+}
