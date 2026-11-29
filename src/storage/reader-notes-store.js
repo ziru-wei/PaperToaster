@@ -63,6 +63,8 @@ export function normalizeAnnotation(value, now = Date.now()) {
     color: normalizeHighlightColor(value?.color, value?.kind === "area" ? "fill" : normalizeHighlightStyle(value?.style)),
     style: value?.kind === "area" ? "fill" : normalizeHighlightStyle(value?.style),
     read: value?.read === true,
+    // Its text has its spaces at the PDF's line ends (see src/reader/line-spacing.js).
+    ...(value?.textSpaced ? { textSpaced: true } : {}),
     // A page's pen strokes (src/ink/ink.js), in PDF coordinates.
     ...(value?.kind === "ink" ? { strokes: normalizeStrokes(value.strokes) } : {}),
     createdAt: Number(value?.createdAt) || now,
