@@ -192,8 +192,28 @@ export async function handleReaderMessage(message, sender) {
   }
 }
 
+// The Options page used to show "Open PDFs in the Reader" as off whatever it
+// was, and saving any other setting there stored that "off". Switch it back
+// on once, so a takeover turned off by that mistake comes back.
+const TAKEOVER_RESET_KEY = "readerTakeoverResetV1";
+
+async function resetMistakenTakeoverOff() {
+  const stored = await chrome.storage.local.get([TAKEOVER_RESET_KEY, PARSING_SETTINGS_KEY]);
+  if (stored[TAKEOVER_RESET_KEY]) return;
+  const settings = stored[PARSING_SETTINGS_KEY];
+  await chrome.storage.local.set({
+    [TAKEOVER_RESET_KEY]: true,
+    ...(settings && settings.readerTakeover === false
+      ? { [PARSING_SETTINGS_KEY]: { ...settings, readerTakeover: true } }
+      : {})
+  });
+}
+
 export function registerReaderTakeover() {
-  chrome.runtime.onInstalled.addListener(() => applyTakeoverRules());
+  chrome.runtime.onInstalled.addListener(async () => {
+    await resetMistakenTakeoverOff().catch(() => {});
+    await applyTakeoverRules();
+  });
   chrome.runtime.onStartup.addListener(() => applyTakeoverRules());
 
   chrome.storage.onChanged.addListener((changes, area) => {
