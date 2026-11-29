@@ -41,8 +41,6 @@ import {
 } from "../storage/reader-notes-store.js";
 
 const ROOT_ID = "";
-// The layout's gap between cards in a column (layoutMindMap's vGap).
-const MAP_V_GAP = 10;
 const VIEW_KEY = "mindMapViewV2";
 // The order of the Kanban's columns, as the person dragged them.
 const KANBAN_ORDER_KEY = "mindMapKanbanOrderV1";
@@ -486,18 +484,14 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   }
 
   // Ends a drag over blank canvas: floating cards move by (dx, dy); cards in
-  // the tree keep the gap they were dragged to above them (their x stays
-  // where the layout puts it). Of several dragged cards in one column only the
-  // top one takes the gap, since the ones below it move down with it. A card
-  // under a sibling can close up to touching it, not past it.
+  // the tree keep the height they were dragged to (their x stays where the
+  // layout puts it), and only they and the cards under them move.
   async function moveDraggedCards(nodeIds, dx, dy) {
     const now = Date.now();
     const byId = new Map(state.nodes.map((node) => [node.id, node]));
     const putNodes = [];
-    const columnsDone = new Set();
     const roots = nodeIds.filter((id) => !nodeIds.some((other) => other !== id && getSubtreeIds(state.nodes, other).includes(id)));
-    const tops = (id) => state.layout?.boxes.get(id)?.y ?? 0;
-    for (const id of [...roots].sort((a, b) => tops(a) - tops(b))) {
+    for (const id of roots) {
       const node = byId.get(id);
       if (!node) continue;
       if (isFloating(node)) {
@@ -506,12 +500,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         if (floated) putNodes.push(floated);
         continue;
       }
-      const column = getColumnKey(node);
-      if (columnsDone.has(column)) continue;
-      columnsDone.add(column);
-      const current = state.layout?.offsets?.get(id) ?? (Number(node.dy) || 0);
-      let offset = Math.round(current + dy);
-      if (!isFirstInColumn(node)) offset = Math.max(-MAP_V_GAP, offset);
+      const offset = Math.round((Number(node.dy) || 0) + dy);
       if (offset !== (Number(node.dy) || 0)) putNodes.push({ ...node, dy: offset, updatedAt: now });
     }
     if (putNodes.length) await commit({ putNodes });
@@ -522,15 +511,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   function getColumnKey(node) {
     const parentKey = node.parentId && state.nodes.some((item) => item.id === node.parentId) ? node.parentId : ROOT_ID;
     return parentKey === ROOT_ID ? `${ROOT_ID}:${node.side === "left" ? "left" : "right"}` : parentKey;
-  }
-
-  // Whether a card is the top one among its parent's (shown) cards; under the
-  // title, among the cards on its own side.
-  function isFirstInColumn(node) {
-    const parentKey = node.parentId && state.nodes.some((item) => item.id === node.parentId) ? node.parentId : ROOT_ID;
-    let siblings = getChildren(state.nodes, parentKey);
-    if (parentKey === ROOT_ID) siblings = siblings.filter((item) => (item.side === "left") === (node.side === "left"));
-    return siblings[0]?.id === node.id;
   }
 
   // Frees cards from the tree (or moves floating ones) so they sit at a spot
@@ -1398,15 +1378,16 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   // Where a drag would land. Floating cards can be dropped anywhere,
   // including onto a card to join it. Cards from the tree stay in the tree
-  // and only move up and down: over a card in their own column they reorder,
-  // a single first-level card can cross to the other side of the title, and
-  // anywhere else the drop just changes the gap above them.
-  function getDragTarget(clientX, clientY, dragIds, allFloating) {
+  // and only move up and down, by themselves: the drop just sets how far
+  // they moved, and no other card moves. With Option/Alt held, a drop on a
+  // card of their own column reorders them instead; a single first-level card
+  // can cross to the other side of the title.
+  function getDragTarget(clientX, clientY, dragIds, allFloating, reorder = false) {
     if (allFloating) return getDropTarget(clientX, clientY, dragIds);
     const blank = () => ({ zone: "canvas", element: null, ...toMapPoint(clientX, clientY) });
     const anyFloating = dragIds.some((id) => isFloating(state.nodes.find((node) => node.id === id)));
     if (anyFloating) return blank();
-    return getSideDrop(clientX, clientY, dragIds) || getSiblingDrop(clientX, clientY, dragIds) || blank();
+    return getSideDrop(clientX, clientY, dragIds) || (reorder && getSiblingDrop(clientX, clientY, dragIds)) || blank();
   }
 
   function getSiblingDrop(clientX, clientY, dragIds) {
@@ -1581,7 +1562,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         { icon: node.handwritten ? "type" : "pen-line", label: node.handwritten ? "Regular font" : "Handwritten font", run: () => updateNode(nodeId, { handwritten: !node.handwritten }) }
       ],
       [
-        Number(node.dy) ? { icon: "rotate-ccw-clock", label: "Reset spacing", run: () => updateNode(nodeId, { dy: 0 }) } : null,
+        Number(node.dy) ? { icon: "rotate-ccw-clock", label: "Reset position", run: () => updateNode(nodeId, { dy: 0 }) } : null,
         node.annotationId ? { icon: "external-link", label: "Go to PDF", run: () => jumpTo(nodeId) } : null
       ]
     ].map((group) => group.filter(Boolean)).filter((group) => group.length);
@@ -1823,7 +1804,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
           movingElements.forEach((card) => card.classList.add("moving"));
           root.classList.add("dragging");
         }
-        lastPointer = { x: moveEvent.clientX, y: moveEvent.clientY };
+        lastPointer = { x: moveEvent.clientX, y: moveEvent.clientY, alt: moveEvent.altKey };
         followPointer();
         // Near the canvas edge the map scrolls, so there is always room to drop.
         const bounds = canvas.getBoundingClientRect();
@@ -1849,7 +1830,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
           card.style.transform = `translate(${offset.x}px, ${offset.y}px)`;
         });
         redrawLinksForMove(movingIds, offsetOf);
-        target = getDragTarget(lastPointer.x, lastPointer.y, dragIds, allFloating);
+        target = getDragTarget(lastPointer.x, lastPointer.y, dragIds, allFloating, lastPointer.alt);
         showDropMark(target);
       };
       const stepAutoPan = () => {

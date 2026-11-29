@@ -2,11 +2,10 @@
 // column to its right, every card centered on the block its children take up.
 // Pure geometry, so it runs the same in the panel and in tests.
 //
-// getOffset(id) (optional) is extra vertical room a card was dragged to have
-// above it, in map pixels. It moves the card, its subtree and the siblings
-// below it, but not its parent, so a dragged gap stays where it was dropped.
-// A card below a sibling can close the gap down to touching it (-vGap), never
-// overlap it; the first card of a column can move either way.
+// getOffset(id) (optional) is how far a card was dragged up (-) or down (+)
+// from its place, in map pixels. It moves only that card and the cards under
+// it: its siblings, its parent and the rest of the map stay where the layout
+// puts them.
 
 export function layoutMindMap({ rootId, getChildren, getSize, getOffset = () => 0, hGap = 52, vGap = 10, padding = 16 }) {
   // Each subtree's reach above and below its card's center, and where each
@@ -25,10 +24,8 @@ export function layoutMindMap({ rootId, getChildren, getSize, getOffset = () => 
       let cursor = 0;
       const centers = [];
       children.forEach((child, index) => {
-        const raw = Number(getOffset(child)) || 0;
-        const offset = index ? Math.max(-vGap, raw) : raw;
-        offsets.set(child, offset);
-        cursor += (index ? vGap : 0) + offset;
+        offsets.set(child, Number(getOffset(child)) || 0);
+        cursor += index ? vGap : 0;
         const center = cursor - childExtents[index].top - base / 2;
         centers.push(center);
         top = Math.min(top, center + childExtents[index].top);
@@ -51,7 +48,7 @@ export function layoutMindMap({ rootId, getChildren, getSize, getOffset = () => 
     boxes.set(id, box);
     const centers = childCenters.get(id) || [];
     getChildren(id).forEach((child, index) => {
-      place(child, x + size.width + hGap, centerY + centers[index]);
+      place(child, x + size.width + hGap, centerY + centers[index] + offsets.get(child));
       const childBox = boxes.get(child);
       links.push({
         from: id,

@@ -262,29 +262,18 @@ test("pen strokes: compact points, one ink record per page, erased by reach", as
   assert.deepEqual(pageInkChanges([record], { documentKey: "doc", page: 3, strokes: [] }).deleteAnnotationIds, [record.id]);
 });
 
-test("a dragged gap moves a card and the siblings below it, not its parent", () => {
+test("a dragged card moves with its subtree; its siblings and parent stay", () => {
   const children = { "": ["a", "b", "c"], a: [], b: ["b1"], b1: [], c: [] };
   const getSize = () => ({ width: 100, height: 30 });
   const plain = layoutMindMap({ rootId: "", getChildren: (id) => children[id], getSize });
-  const offsets = { b: 40 };
-  const moved = layoutMindMap({ rootId: "", getChildren: (id) => children[id], getSize, getOffset: (id) => offsets[id] || 0 });
-  const dy = (id) => moved.boxes.get(id).y - plain.boxes.get(id).y;
-  // Everything shifts down together by the root's own move; relative to the
-  // root, a stays, b (with b1) and c move down 40.
-  const rootShift = dy("");
-  assert.equal(dy("a") - rootShift, 0);
-  assert.equal(dy("b") - rootShift, 40);
-  assert.equal(dy("b1") - rootShift, 40);
-  assert.equal(dy("c") - rootShift, 40);
-  assert.equal(moved.offsets.get("b"), 40);
-});
-
-test("a dragged gap can close to touching but never overlap a sibling", () => {
-  const children = { "": ["a", "b"], a: [], b: [] };
-  const getSize = () => ({ width: 100, height: 30 });
-  const layout = layoutMindMap({ rootId: "", getChildren: (id) => children[id], getSize, getOffset: (id) => (id === "b" ? -100 : 0) });
-  const a = layout.boxes.get("a");
-  const b = layout.boxes.get("b");
-  assert.equal(b.y, a.y + a.height);
-  assert.equal(layout.offsets.get("b"), -10);
+  for (const offset of [40, -25]) {
+    const moved = layoutMindMap({ rootId: "", getChildren: (id) => children[id], getSize, getOffset: (id) => (id === "b" ? offset : 0) });
+    const dy = (id) => moved.boxes.get(id).y - plain.boxes.get(id).y;
+    assert.equal(dy(""), 0);
+    assert.equal(dy("a"), 0);
+    assert.equal(dy("c"), 0);
+    assert.equal(dy("b"), offset);
+    assert.equal(dy("b1"), offset);
+    assert.equal(moved.offsets.get("b"), offset);
+  }
 });
