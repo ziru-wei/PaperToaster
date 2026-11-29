@@ -367,13 +367,30 @@ function escapeRegExp(value) {
 // Pulls what a lookup needs out of one reference's text.
 export function guessReferenceFields(rawText) {
   const text = String(rawText || "").replace(/^\s*(?:\[\d{1,4}\]|\d{1,4}\.)\s*/, "").replace(/\s+/g, " ").trim();
-  const doiMatch = /\b(10\.\d{4,9}\/[^\s"<>]+)/i.exec(text);
-  const doi = doiMatch ? doiMatch[1].replace(/[.,;:)\]]+$/, "").toLowerCase() : "";
+  const doi = extractDoi(text);
   const arxivMatch = /arxiv(?:\.org\/(?:abs|pdf)\/|[:\s]+(?:preprint\s+)?(?:arxiv:)?)\s*(\d{4}\.\d{4,5})(v\d+)?/i.exec(text)
     || /\b(?:abs|pdf)\/(\d{4}\.\d{4,5})/i.exec(text);
   const arxiv = arxivMatch ? arxivMatch[1] : (doi.match(/^10\.48550\/arxiv\.(\d{4}\.\d{4,5})/i)?.[1] || "");
   const url = (/https?:\/\/[^\s<>"]+/i.exec(text)?.[0] || "").replace(/[.,;)\]]+$/, "");
   return { text, doi, arxiv, url, title: guessTitle(text), year: guessYear(text) };
+}
+
+// A DOI the PDF broke over a line ("doi:10.1145/3706598. 3713456") is put back
+// together: a following token with digits continues it when the DOI ends in
+// punctuation, or when the token is digits only.
+export function extractDoi(text) {
+  const match = /\b10\.\d{4,9}\/[^\s"<>]+/i.exec(String(text || ""));
+  if (!match) return "";
+  let doi = match[0];
+  const tokens = String(text).slice(match.index + doi.length).split(/(\s+)/);
+  for (let index = 1; index < tokens.length; index += 2) {
+    const token = tokens[index + 1] || "";
+    if (/\s*\n\s*\n/.test(tokens[index])) break;
+    const continues = /[./_-]$/.test(doi) ? /^[\w./()-]*\d[\w./()-]*$/.test(token) : /^\d[\d.-]*[.,;]?$/.test(token);
+    if (!continues || /^(?:19|20)\d{2}[.,;]?$/.test(token) && !/[./_-]$/.test(doi)) break;
+    doi += token;
+  }
+  return doi.replace(/[.,;:)\]]+$/, "").toLowerCase();
 }
 
 function guessYear(text) {

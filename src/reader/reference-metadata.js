@@ -5,7 +5,8 @@
 
 import { fetchPaperMetadata } from "../document/fetch-paper-metadata.js";
 
-const STORE_PREFIX = "ptReferenceMetadataV1:";
+// V2: V1 could hold a proceedings volume found through a DOI cut at a line break.
+const STORE_PREFIX = "ptReferenceMetadataV2:";
 const STORE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const pending = new Map();
 
@@ -29,27 +30,57 @@ export function lookupReferenceMetadata(fields) {
 }
 
 async function runLookup(fields) {
+  const byTitle = [];
+  if (fields.title.length >= 12) byTitle.push(() => fetchPaperMetadata({ documentKey: "", canonicalUrl: "", title: fields.title }));
+  byTitle.push(() => matchCrossrefBibliographic(fields.text));
   const attempts = [];
   if (fields.doi) attempts.push(() => fetchPaperMetadata({ documentKey: `doi:${fields.doi}`, canonicalUrl: "", title: fields.title }));
   if (fields.arxiv) attempts.push(() => fetchPaperMetadata({ documentKey: `arxiv:${fields.arxiv}`, canonicalUrl: "", title: fields.title }));
-  if (!fields.doi && !fields.arxiv && fields.title.length >= 12) {
-    attempts.push(() => fetchPaperMetadata({ documentKey: "", canonicalUrl: "", title: fields.title }));
-  }
-  if (!fields.doi && !fields.arxiv) attempts.push(() => matchCrossrefBibliographic(fields.text));
+  // An id that leads to the wrong record (a proceedings volume, a mistyped DOI) falls back to the title.
+  attempts.push(...byTitle);
 
   let lastError = null;
   let failures = 0;
   for (const attempt of attempts) {
     try {
       const metadata = await attempt();
-      if (metadata?.title) return { ...metadata, arxiv: fields.arxiv || "" };
+      if (metadata?.title && describesReference(metadata, fields)) {
+        return { ...metadata, arxiv: fields.arxiv || "" };
+      }
     } catch (error) {
       failures += 1;
       lastError = error;
     }
   }
-  if (attempts.length && failures === attempts.length) throw lastError;
+  if (failures === attempts.length) throw lastError;
   return null;
+}
+
+// The record found must be the cited paper: its title appears in the
+// reference, or mostly matches the title read from it, and it is not the
+// proceedings or book the paper appeared in.
+export function describesReference(metadata, fields) {
+  const title = normalize(metadata?.title);
+  if (title.length < 6) return false;
+  const reference = normalize(fields?.text);
+  const guessed = normalize(fields?.title);
+  if (/^(?:proceedings|proc|conferenceproceedings|companionproceedings|adjunctproceedings)/.test(title) && !guessed.startsWith(title.slice(0, 12))) return false;
+  if (guessed && (guessed === title || guessed.includes(title) && title.length >= guessed.length * 0.6 || title.includes(guessed) && guessed.length >= title.length * 0.6)) return true;
+  if (!reference.includes(title)) return wordOverlap(metadata.title, fields?.title) >= 0.8;
+  // The title shows up in the reference; it must not be just the venue part.
+  const venueAt = reference.indexOf(title);
+  const guessedAt = guessed ? reference.indexOf(guessed) : -1;
+  return guessedAt < 0 || Math.abs(venueAt - guessedAt) < Math.max(12, guessed.length / 2);
+}
+
+function wordOverlap(left, right) {
+  const words = (value) => new Set(String(value || "").normalize("NFKD").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []);
+  const a = words(left);
+  const b = words(right);
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const word of a) if (b.has(word)) shared += 1;
+  return shared / Math.max(a.size, b.size);
 }
 
 // Crossref's bibliographic search is built for raw reference strings. Its best
