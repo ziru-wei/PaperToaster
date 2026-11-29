@@ -45,7 +45,6 @@ function createIconButton(className, label) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = `view-filter-icon-button ${className}`;
-  button.title = label;
   button.setAttribute("aria-label", label);
   const icon = document.createElement("span");
   icon.className = "icon-mask";
@@ -95,7 +94,6 @@ export function createFilterBar({ bar, button, getFilters, setFilters, getProper
     const filters = getFilters();
     const active = hasFilters(filters);
     button.classList.toggle("has-filters", active);
-    button.title = active ? `Filter · ${countFilterRules(filters)} rule${countFilterRules(filters) === 1 ? "" : "s"}` : "Filter";
     bar.hidden = !active;
     if (!active) {
       bar.replaceChildren();
@@ -127,7 +125,6 @@ export function createFilterBar({ bar, button, getFilters, setFilters, getProper
     const label = document.createElement("span");
     label.className = "view-filter-chip-label";
     label.textContent = summary ? `${property?.label || condition.property}: ${summary}` : property?.label || condition.property;
-    chip.title = label.textContent;
     chip.append(createPaperPropertyIcon(condition.property, "view-filter-chip-icon"), label);
     chip.addEventListener("click", () => openConditionEditor(chip, condition.id));
     return chip;
@@ -142,7 +139,6 @@ export function createFilterBar({ bar, button, getFilters, setFilters, getProper
     const label = document.createElement("span");
     label.className = "view-filter-chip-label";
     label.textContent = `${count} rule${count === 1 ? "" : "s"}`;
-    chip.title = "Advanced filter";
     chip.append(label);
     chip.addEventListener("click", () => openAdvancedEditor(chip));
     return chip;

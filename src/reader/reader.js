@@ -230,7 +230,6 @@ async function renderTitle(fileName) {
   title ||= fileName || "PDF";
   state.title = title;
   elements.title.textContent = title;
-  elements.title.title = sourceUrl || title;
   document.title = title;
 }
 
@@ -369,7 +368,6 @@ async function renderOutline() {
     button.classList.toggle("top-level", item.depth === 0);
     button.style.setProperty("--depth", String(item.depth));
     button.textContent = item.title;
-    button.title = item.title;
     button.addEventListener("click", () => {
       if (item.dest) linkService.goToDestination(item.dest);
     });
@@ -435,7 +433,6 @@ function createColorButton(color, checked, onPick) {
   button.type = "button";
   button.className = "reader-color";
   button.dataset.color = color;
-  button.title = color[0].toUpperCase() + color.slice(1);
   button.setAttribute("role", "radio");
   button.setAttribute("aria-label", button.title);
   button.setAttribute("aria-checked", String(checked));
@@ -443,11 +440,32 @@ function createColorButton(color, checked, onPick) {
   return button;
 }
 
+// The heading colors (purple, lavender, and the purple underline) wait behind
+// "…", beside the everyday four.
+const HEADING_COLORS = ["purple", "lavender"];
+const EVERYDAY_COLORS = HIGHLIGHT_COLORS.filter((color) => !HEADING_COLORS.includes(color));
+
+function createColorChoices(checkedColor, onPick, { onLine = null, lineChecked = false } = {}) {
+  const more = document.createElement("span");
+  more.className = "reader-more-colors";
+  more.append(...HEADING_COLORS.map((color) => createColorButton(color, color === checkedColor, onPick)));
+  if (onLine) more.append(createUnderlineButton(onLine, { checked: lineChecked, color: "purple", label: "Purple underline (heading)" }));
+  const open = HEADING_COLORS.includes(checkedColor) || lineChecked;
+  more.hidden = !open;
+  const toggle = createIconButton("more", "Heading colors", (event) => {
+    event.stopPropagation();
+    more.hidden = !more.hidden;
+    toggle.setAttribute("aria-expanded", String(!more.hidden));
+  }, "reader-more-toggle");
+  toggle.setAttribute("aria-expanded", String(open));
+  return [...EVERYDAY_COLORS.map((color) => createColorButton(color, color === checkedColor, onPick)), toggle, more];
+}
+
 function renderDefaultControls() {
-  $("defaultColors").replaceChildren(...HIGHLIGHT_COLORS.map((color) => createColorButton(color, color === state.color, (picked) => {
+  $("defaultColors").replaceChildren(...createColorChoices(state.color, (picked) => {
     state.color = picked;
     saveHighlightDefaults();
-  })));
+  }));
 }
 
 function saveHighlightDefaults() {
@@ -461,12 +479,13 @@ chrome.storage.local.get(HIGHLIGHT_DEFAULTS_KEY).then((stored) => {
 }).catch(() => {});
 
 // The red underline: a tool of its own beside the highlight colors.
-function createUnderlineButton(onClick, { checked = false } = {}) {
+// `color`: "purple" for a heading's underline (style "line"); red otherwise.
+function createUnderlineButton(onClick, { checked = false, color = "", label = "Underline" } = {}) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "reader-underline";
-  button.title = "Underline";
-  button.setAttribute("aria-label", "Underline");
+  if (color) button.dataset.color = color;
+  button.setAttribute("aria-label", label);
   if (checked) button.setAttribute("aria-pressed", "true");
   // Lucide's underline icon, in the underline's red.
   const mark = document.createElement("span");
@@ -514,12 +533,10 @@ function drawPageAnnotations(pageNumber) {
         const grip = document.createElement("div");
         grip.className = "pt-area-grip";
         grip.draggable = true;
-        grip.title = "Drag into the mind map · click for options";
         grip.style.setProperty("--icon", `url("${chrome.runtime.getURL("src/assets/icons/grip-vertical.svg")}")`);
         element.append(grip);
       } else {
         element.draggable = true;
-        element.title = "Click for options · drag into the mind map";
       }
       Object.assign(element.style, { left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%` });
       rects.push(element);
@@ -597,7 +614,6 @@ function drawPageHandles(pageNumber, parts) {
       const handle = document.createElement("div");
       handle.className = `pt-handle ${end.which} ${annotation.kind}`;
       handle.dataset.color = annotation.style === "underline" ? "red" : annotation.color;
-      handle.title = annotation.kind === "area" ? "Drag to resize" : "Drag to adjust the highlighted range";
       Object.assign(handle.style, { left: `${box.left}%`, top: `${box.top}%`, height: annotation.kind === "area" ? "0" : `${box.height}%` });
       handle.addEventListener("pointerdown", (event) => startHandleDrag(event, annotation, end.which));
       handle.addEventListener("mousedown", (event) => event.stopPropagation());
@@ -768,7 +784,6 @@ function drawPageComments(pageNumber, parts) {
       text.className = "pt-comment-text";
       text.textContent = annotation.note;
       sticky.append(text);
-      sticky.title = "Click to edit the comment";
       sticky.addEventListener("mousedown", (event) => event.stopPropagation());
       sticky.addEventListener("mouseup", (event) => event.stopPropagation());
       sticky.addEventListener("click", (event) => {
@@ -1061,12 +1076,11 @@ function createTextButton(label, onClick, className = "") {
   return button;
 }
 
-// A small icon button (Lucide icons in src/assets/icons) with a tooltip.
+// A small icon button (Lucide icons in src/assets/icons).
 function createIconButton(icon, label, onClick, className = "") {
   const button = document.createElement("button");
   button.type = "button";
   button.className = `reader-button reader-icon-button ${className}`.trim();
-  button.title = label;
   button.setAttribute("aria-label", label);
   const mask = document.createElement("span");
   mask.className = "reader-icon";
@@ -1086,7 +1100,9 @@ function createSeparator() {
 function showSelectionToolbar(x, y) {
   const text = window.getSelection()?.toString().trim() || "";
   elements.selectionToolbar.replaceChildren(
-    ...HIGHLIGHT_COLORS.map((color) => createColorButton(color, false, (picked) => annotateSelection({ color: picked }))),
+    ...createColorChoices("", (picked) => annotateSelection({ color: picked }), {
+      onLine: () => annotateSelection({ color: "purple", style: "line" })
+    }),
     createSeparator(),
     createUnderlineButton(() => annotateSelection({ style: "underline" })),
     createSeparator(),
@@ -1308,7 +1324,11 @@ async function showAnnotationMenu(annotation, x, y) {
   // A highlight or an area can change color; text can also switch between
   // highlight and underline.
   const isUnderline = annotation.style === "underline";
-  const items = HIGHLIGHT_COLORS.map((color) => createColorButton(color, !isUnderline && color === annotation.color, (picked) => change({ color: picked, style: "fill" })));
+  const isLine = annotation.style === "line";
+  const items = createColorChoices(isUnderline || isLine ? "" : annotation.color, (picked) => change({ color: picked, style: "fill" }), {
+    onLine: annotation.kind === "text" ? () => change({ color: "purple", style: "line" }) : null,
+    lineChecked: isLine
+  });
   if (annotation.kind === "text") {
     items.push(createSeparator(), createUnderlineButton(() => change({ style: "underline" }), { checked: isUnderline }));
   }

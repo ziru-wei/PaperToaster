@@ -29,7 +29,7 @@ import {
 } from "./mindmap-model.js";
 import { layoutMindMap, layoutTwoSidedMindMap } from "./mindmap-layout.js";
 import { getLibraryPaperShortNote, setLibraryPaperShortNote } from "../storage/library-store.js";
-import { buildSectionCards } from "./section-map.js";
+import { buildSectionCards, buildSubheadingCards } from "./section-map.js";
 import { getAreaHighlights, isAreaImageCurrent } from "../pdf/render-area.js";
 import {
   getAnnotationImages,
@@ -126,7 +126,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   const canvas = el("div", "mindmap-canvas");
   canvas.tabIndex = 0;
-  canvas.title = "Double-click a blank spot to add a card";
   const stage = el("div", "mindmap-stage");
   const links = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   links.classList.add("mindmap-links");
@@ -146,7 +145,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   // Display options for the Kanban, behind an icon at its top right.
   const kanbanOptionsButton = el("button", "mindmap-kanban-options-button");
   kanbanOptionsButton.type = "button";
-  kanbanOptionsButton.title = "Display options";
   kanbanOptionsButton.setAttribute("aria-label", "Display options");
   kanbanOptionsButton.setAttribute("aria-haspopup", "menu");
   const kanbanOptionsMenu = el("div", "mindmap-context-menu mindmap-kanban-options");
@@ -155,13 +153,11 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   // Map the sections: puts the paper's main sections and subsections in the map.
   const sectionsButton = el("button", "mindmap-sections-button glass-button");
   sectionsButton.type = "button";
-  sectionsButton.title = "Map the sections (after Related Work, before Discussion)";
   sectionsButton.setAttribute("aria-label", "Map the sections");
   sectionsButton.addEventListener("click", () => mapSections());
   // The pen: draws on the map canvas, like the Reader's pen on a page.
   const penButton = el("button", "mindmap-pen-button glass-button");
   penButton.type = "button";
-  penButton.title = "Draw on the map";
   penButton.setAttribute("aria-label", "Draw on the map");
   penButton.setAttribute("aria-pressed", "false");
   penButton.addEventListener("click", () => (canvasPen ? stopCanvasPen() : startCanvasPen()));
@@ -500,6 +496,39 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     } finally {
       sectionsButton.disabled = false;
       sectionsButton.classList.remove("busy");
+    }
+  }
+
+  // The next level of headings under a heading's card, underlined in purple in
+  // the PDF, each a card under it. Updates in place when run again.
+  async function mapSubheadings(nodeId) {
+    const node = state.nodes.find((item) => item.id === nodeId);
+    if (!node?.sectionKey || !state.documentKey) return;
+    const documentKey = state.documentKey;
+    showSectionsNotice("Finding the headings under it…");
+    try {
+      const { readSubheadings } = await import("./section-map-pdf.js");
+      const { children } = await readSubheadings(documentKey, node.sectionKey);
+      if (documentKey !== state.documentKey) return;
+      if (!children.length) {
+        showSectionsNotice("This paper's outline has no headings under this one.");
+        return;
+      }
+      const { putAnnotations, putNodes, counts } = buildSubheadingCards({
+        documentKey,
+        parent: node,
+        headings: children,
+        nodes: state.nodes,
+        annotations: [...state.annotations.values()]
+      });
+      const parent = putNodes.length && node.collapsed ? [{ ...node, collapsed: false, updatedAt: Date.now() }] : [];
+      if (putNodes.length || putAnnotations.length) await commit({ putAnnotations, putNodes: [...putNodes, ...parent] });
+      const parts = [`${children.length} heading${children.length === 1 ? "" : "s"} under it: ${counts.added} added, ${counts.existing} already in the map`];
+      if (counts.notFound.length) parts.push(`not found in the PDF text (plain cards): ${counts.notFound.join(", ")}`);
+      showSectionsNotice(parts.join(" · "));
+    } catch (error) {
+      showSectionsNotice(error?.message || "Could not find the headings under it.");
+      console.debug("[Paper Toaster] Could not find the headings under a heading", error);
     }
   }
 
@@ -911,7 +940,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       return comment;
     }
     comment.textContent = annotation.note;
-    comment.title = "Double-click to edit the comment";
     comment.addEventListener("dblclick", (event) => {
       event.stopPropagation();
       startCommentEditing(node.id, { x: event.clientX, y: event.clientY });
@@ -961,14 +989,15 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     const group = document.createElementNS(SVG_NS, "g");
     group.setAttribute("transform", "scale(1 -1)");
     for (const { annotation, rects } of getAreaHighlights(state.annotations.values(), area)) {
-      const underline = annotation.style === "underline";
+      const underline = annotation.style === "underline" || annotation.style === "line";
+      const lineColor = annotation.style === "line" ? AREA_HIGHLIGHT_FILLS[annotation.color] || AREA_UNDERLINE : AREA_UNDERLINE;
       for (const item of rects) {
         const x = Math.min(item.x1, item.x2), y = Math.min(item.y1, item.y2);
         const width = Math.abs(item.x2 - item.x1), height = Math.abs(item.y2 - item.y1);
         const shape = document.createElementNS(SVG_NS, "rect");
         if (underline) {
           // A line along the bottom of the text (y is up, so the bottom is the smaller y).
-          Object.entries({ x, y, width, height: 1.4, fill: AREA_UNDERLINE }).forEach(([key, value]) => shape.setAttribute(key, value));
+          Object.entries({ x, y, width, height: 1.4, fill: lineColor }).forEach(([key, value]) => shape.setAttribute(key, value));
         } else {
           Object.entries({ x, y, width, height, rx: 1, fill: AREA_HIGHLIGHT_FILLS[annotation.color] || AREA_HIGHLIGHT_FILLS.yellow, "fill-opacity": 0.45 })
             .forEach(([key, value]) => shape.setAttribute(key, value));
@@ -1353,7 +1382,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         if (Number(node.imageWidth) > 0) img.style.width = `${node.imageWidth}px`;
         fragment.append(createAreaFigure(img, annotation));
         const handle = el("span", "mindmap-resize");
-        handle.title = "Drag to resize";
         handle.dataset.resize = node.id;
         fragment.append(handle);
       } else {
@@ -1508,7 +1536,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       }
       if (!card.querySelector("[data-resize]")) {
         const handle = el("span", "mindmap-resize");
-        handle.title = "Drag to change the width";
         handle.dataset.resizeWidth = node.id;
         card.append(handle);
       }
@@ -1517,7 +1544,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         const toggle = el("button", "mindmap-collapse");
         toggle.type = "button";
         toggle.textContent = node.collapsed ? String(count) : "−";
-        toggle.title = node.collapsed ? `Show ${count} card${count === 1 ? "" : "s"}` : "Collapse";
         toggle.addEventListener("pointerdown", (event) => event.stopPropagation());
         toggle.addEventListener("click", (event) => {
           event.stopPropagation();
@@ -1703,7 +1729,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       section.dataset.columnId = column.id;
       const heading = el("h3", "kanban-heading");
       heading.draggable = true;
-      heading.title = "Drag to reorder columns";
       const name = el("span", "kanban-heading-name");
       name.textContent = column.label;
       const count = el("span", "kanban-heading-count");
@@ -1722,7 +1747,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     item.classList.toggle("unmapped", !inMap);
     item.dataset.annotationId = annotation.id;
     item.dataset.color = annotation.style === "underline" ? "red" : annotation.color;
-    item.title = inMap ? "Go to this place in the PDF" : "Not in the mind map yet · click to go to it in the PDF";
     // The title of its card in the map, when the options show titles.
     if (state.kanbanDisplay.titles && node?.title) {
       const header = el("div", "mindmap-card-header");
@@ -1763,12 +1787,10 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const pushed = state.pushed.has(annotation.id);
       const badge = el("span", `kanban-item-pushed${pushed ? " pushed" : ""}`);
       badge.textContent = pushed ? "Pushed" : "Not pushed";
-      badge.title = pushed ? "The to-read agent has sent this to you" : "The to-read agent has not sent this yet";
       const read = el("button", `kanban-item-read${annotation.read ? " checked" : ""}`);
       read.type = "button";
       read.textContent = "Read";
       read.setAttribute("aria-pressed", String(Boolean(annotation.read)));
-      read.title = annotation.read ? "Marked as read · click to undo" : "Mark as read";
       read.addEventListener("click", (event) => {
         event.stopPropagation();
         void commit({ putAnnotations: [{ ...annotation, read: !annotation.read, updatedAt: Date.now() }] });
@@ -1781,7 +1803,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const add = el("button", "kanban-item-add");
       add.type = "button";
       add.textContent = "+ Map";
-      add.title = "Add to the mind map, under the selected card";
       add.addEventListener("click", (event) => {
         event.stopPropagation();
         addCard("child", { annotationId: annotation.id });
@@ -1835,13 +1856,11 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const add = el("button", "kanban-column-note-add");
       add.type = "button";
       add.textContent = "+ Column note";
-      add.title = "Write a note for this whole column";
       add.addEventListener("click", () => startColumnNoteEditing(columnId));
       return add;
     }
     const note = el("div", "kanban-column-note");
     note.textContent = text;
-    note.title = "Click to edit the column note";
     note.addEventListener("click", () => startColumnNoteEditing(columnId));
     return note;
   }
@@ -2235,7 +2254,11 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         Number(node.dy) || Number(node.dx) ? { icon: "rotate-ccw-clock", label: "Reset position", run: () => updateNode(nodeId, { dy: 0, dx: 0 }) } : null,
         Number(node.width) ? { icon: "rotate-ccw-clock", label: "Reset width", run: () => updateNode(nodeId, { width: 0 }) } : null,
         node.annotationId ? { icon: "external-link", label: "Go to PDF", run: () => jumpTo(nodeId) } : null
-      ]
+      ],
+      // A subsection (or deeper) heading the section map made: the headings under it.
+      String(node.sectionKey || "").includes("/")
+        ? [{ icon: "list", label: "Find headings under it", run: () => mapSubheadings(nodeId) }]
+        : []
     ].map((group) => group.filter(Boolean)).filter((group) => group.length);
     // First the card's color, which is its highlight's color (changing it
     // recolors the highlight in the PDF), then its style: plain, or with a
@@ -2252,8 +2275,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const swatch = el("button", "mindmap-context-swatch");
       swatch.type = "button";
       swatch.dataset.color = color;
-      swatch.title = color === "none" ? "No color" : `${color[0].toUpperCase()}${color.slice(1)}`;
-      swatch.setAttribute("aria-label", swatch.title);
+      swatch.setAttribute("aria-label", color === "none" ? "No color" : `${color[0].toUpperCase()}${color.slice(1)}`);
       const active = currentColor === color;
       swatch.classList.toggle("active", active);
       swatch.setAttribute("aria-pressed", String(active));

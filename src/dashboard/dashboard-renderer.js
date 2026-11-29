@@ -1301,9 +1301,6 @@ export function renderSortMenu({
 }) {
   const activeOption = sortOptions.find((option) => option.id === activeSort) || sortOptions[0];
   const activeGroupOption = groupOptions.find((option) => option.id === activeGroup) || groupOptions[0];
-  sortButton.title = part === "sort"
-    ? showSortOptions ? `Sort: ${activeOption.label}` : "Sorting is fixed in the archive"
-    : `Group: ${activeGroupOption.label}`;
   const sections = [];
   if (part === "sort" && showSortOptions) {
     sections.push(createSortMenuSection("Sort by", sortOptions, activeOption.id, onSelectSort));
@@ -1442,7 +1439,6 @@ function createPaperCard({
           main.append(byline);
         }
         byline.textContent = byline.textContent ? `${byline.textContent} · ${content}` : content;
-        byline.title = byline.textContent;
         return;
       }
       if (PAPER_CARD_TEXT_PROPERTIES.has(property.id)) {
@@ -1458,7 +1454,6 @@ function createPaperCard({
         } else {
           line.append(content);
         }
-        line.title = `${property.label}: ${content}`;
         if (property.id === "shortNote") {
           applyCardWrap(line, "shortNote", wrapOptions);
         }
@@ -1476,7 +1471,6 @@ function createPaperCard({
         text.textContent = content;
         line.classList.add("with-icon");
         line.append(createPaperPropertyIcon(property.id, "paper-card-property-icon"), text);
-        line.title = `${property.label}: ${content}`;
         applyCardWrap(line, property.id, wrapOptions);
         main.append(line);
         return;
@@ -1564,7 +1558,6 @@ function createGalleryCover(preview) {
     image.loading = "lazy";
     if (preview.figureImage) {
       cover.classList.add("figure");
-      image.title = `${preview.figure?.page ? `Figure 1 (page ${preview.figure.page})` : "Figure 1"} · hold ⌘ to enlarge`;
     }
     cover.append(image);
   } else if (preview?.notePreview) {
@@ -1651,7 +1644,6 @@ function createFigureThumbnail(preview) {
   image.draggable = false;
   image.decoding = "async";
   image.loading = "lazy";
-  image.title = `${preview.figure?.page ? `Figure 1 (page ${preview.figure.page})` : "Figure 1"} · hold ⌘ to enlarge`;
   return image;
 }
 
@@ -1690,7 +1682,6 @@ function createMapIndicator(checked) {
   indicator.className = `paper-map-indicator${checked ? " has-map" : ""}`;
   indicator.setAttribute("role", "img");
   indicator.setAttribute("aria-label", checked ? "Has a mind map" : "No mind map");
-  indicator.title = checked ? "Has a mind map" : "No mind map";
   return indicator;
 }
 
@@ -1699,7 +1690,6 @@ function createOpenIndicator() {
   indicator.className = "paper-open-indicator";
   indicator.setAttribute("role", "img");
   indicator.setAttribute("aria-label", "Paper is open in the browser");
-  indicator.title = "Open in the browser";
   return indicator;
 }
 
@@ -1709,7 +1699,6 @@ function createMessagesValue(messageCount) {
   value.className = "paper-messages";
   value.setAttribute("role", "img");
   value.setAttribute("aria-label", `${count} messages`);
-  value.title = `${count} messages`;
   const ring = createMessageRing(count);
   ring.removeAttribute("aria-label");
   ring.setAttribute("aria-hidden", "true");
@@ -1826,16 +1815,10 @@ function createPaperListHeader({ container, listProperties, visibleProperties, o
     cell.className = `paper-list-header-cell paper-list-cell-${property.id}`;
     cell.dataset.propertyId = property.id;
     const renamable = isPaperListColumnRenamable(property.id);
-    cell.title = [
-      "Right-click for sort and options",
-      renamable ? "double-click to rename" : "",
-      "drag to move"
-    ].filter(Boolean).join(" · ");
     if (property.id === "star" || property.id === "isMap") {
       // Icon columns have an icon for a heading, no text.
       const icon = document.createElement("span");
       icon.className = `icon-mask ${property.id === "star" ? "paper-list-star-heading" : "paper-list-map-heading"}`;
-      icon.title = property.id === "isMap" ? "Has a mind map" : "";
       icon.setAttribute("role", "img");
       icon.setAttribute("aria-label", property.label);
       cell.append(icon);
@@ -2379,9 +2362,6 @@ function createPaperListRow({
       : createPropertyContent(property.id, { ...propertyContext, firstAuthorOnly: Boolean(property.firstAuthorOnly) });
     if (typeof content === "string") {
       // Text sits in its own span so a flex cell can still ellipsize it.
-      cell.title = property.id === "venue"
-        ? preview?.metadata?.venue || content
-        : property.id === "authors" ? formatAuthors(preview?.metadata?.authors, false) || content : content;
       const text = document.createElement("span");
       text.className = "paper-list-cell-text";
       text.textContent = content;
@@ -2398,7 +2378,6 @@ function createPaperListTitle(paper) {
   const title = document.createElement("div");
   title.className = "paper-list-title";
   const text = createTitleText(paper);
-  text.title = paper.title;
   title.append(text);
   return title;
 }
@@ -2439,7 +2418,6 @@ function createInlineTextCell({ paper, editKey, className, value: initialValue, 
     text.className = "paper-short-note-text";
     text.dataset.placeholder = placeholder;
     text.textContent = value;
-    cell.title = value;
     cell.classList.remove("editing");
     cell.classList.toggle("empty", !value);
     cell.replaceChildren(text);
@@ -2482,7 +2460,6 @@ function createInlineTextCell({ paper, editKey, className, value: initialValue, 
       }
     });
     input.addEventListener("blur", () => finish(true));
-    cell.title = "";
     cell.classList.add("editing");
     cell.replaceChildren(input);
     if (focus) {
