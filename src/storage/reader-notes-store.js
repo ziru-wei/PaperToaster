@@ -292,6 +292,8 @@ export async function putCachedPdf({ documentKey, bytes, sourceUrl = "", name = 
 }
 
 // ---- Images of area selections (per device) ----
+//
+// An area is kept as a place in the PDF; these are only its pixels, cached.
 
 export async function getAnnotationImages(annotationIds) {
   const db = await openPaperDatabase();
@@ -300,9 +302,10 @@ export async function getAnnotationImages(annotationIds) {
   return new Map(records.filter(Boolean).map((record) => [record.annotationId, record]));
 }
 
-export async function putAnnotationImage({ annotationId, dataUrl, width, height }) {
+// `rectKey`: the area's place the image was drawn for (see src/pdf/render-area.js).
+export async function putAnnotationImage({ annotationId, dataUrl, width, height, rectKey = "" }) {
   const db = await openPaperDatabase();
   const transaction = db.transaction(ANNOTATION_IMAGE_STORE, "readwrite");
-  transaction.objectStore(ANNOTATION_IMAGE_STORE).put({ annotationId, dataUrl, width, height, createdAt: Date.now() });
+  transaction.objectStore(ANNOTATION_IMAGE_STORE).put({ annotationId, dataUrl, width, height, rectKey, createdAt: Date.now() });
   await transactionDone(transaction);
 }

@@ -1070,3 +1070,15 @@ section.kanban-column.drop-after {
   stroke-width: 1;
   stroke-dasharray: 4 3;
 }
+
+/* Highlights and underlines made in the PDF inside an area, drawn over its
+   pixels live (under the pen strokes), multiplied like ink on paper. */
+.mindmap-area-figure .mindmap-area-highlights {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}

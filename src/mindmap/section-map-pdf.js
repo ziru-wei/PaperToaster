@@ -17,7 +17,7 @@ export class SectionMapError extends Error {}
 
 // The PDF the Reader shows for this paper: the copy kept for its mind map, an
 // imported PDF, or the Reader's cache.
-async function loadPdfBytes(documentKey) {
+export async function loadPdfBytes(documentKey) {
   const localHash = getLocalPdfHashFromDocumentKey(documentKey);
   if (localHash) return new Uint8Array((await readLocalPdfBytes(localHash)).bytes);
   const map = await getMindMap(documentKey);
