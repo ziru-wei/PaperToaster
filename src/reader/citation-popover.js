@@ -19,6 +19,7 @@ import {
   toTextItems
 } from "./citations.js";
 import { lookupReferenceMetadata } from "./reference-metadata.js";
+import { getReferenceId, isReferenceChecked, setReferenceChecked } from "../storage/to-read-references.js";
 
 const SHOW_DELAY_MS = 220;
 const HIDE_DELAY_MS = 260;
@@ -26,7 +27,8 @@ const MAX_ENTRIES = 8;
 // The reference list is looked for in the last pages only.
 const MAX_PAGES_SCANNED = 60;
 
-export function attachCitationPreviews({ container, linkService, iconUrl }) {
+// getPaper(): { documentKey, title, url } of the paper being read, for the to-read folder.
+export function attachCitationPreviews({ container, linkService, iconUrl, getPaper = () => null }) {
   let pdf = null;
   let indexPromise = null;
   let index = null;
@@ -368,7 +370,7 @@ export function attachCitationPreviews({ container, linkService, iconUrl }) {
     });
     // Clicking anywhere on the card (but a link or button) pins it too.
     card.element.addEventListener("click", (event) => {
-      if (event.target.closest("a, button, summary")) return;
+      if (event.target.closest("a, button, summary, label, input")) return;
       if (!card.element.classList.contains("pinned")) pinHoverCard();
     });
     card.element.dataset.key = key;
@@ -529,9 +531,13 @@ export function attachCitationPreviews({ container, linkService, iconUrl }) {
     };
 
     renderLinks(null);
-    block.append(title, authors, meta, status, links, raw);
+    let found = null;
+    const toRead = renderToReadToggle(entry, fields, () => found);
+    block.append(title, authors, meta, status, links, ...(toRead ? [toRead.element] : []), raw);
 
     lookupReferenceMetadata(fields).then((metadata) => {
+      found = metadata;
+      toRead?.refresh();
       if (!metadata) {
         status.textContent = "Not found online. Showing the reference as written.";
         raw.open = true;
@@ -550,6 +556,55 @@ export function attachCitationPreviews({ container, linkService, iconUrl }) {
       block.closest(".reader-cite-popover")?.dispatchEvent(new CustomEvent("pt-resize"));
     });
     return block;
+  }
+
+  // "Add to To-read folder": ticking it puts the reference in the Drive folder
+  // the to-read agent reads (src/sync/to-read-export.js).
+  function renderToReadToggle(entry, fields, getMetadata) {
+    const paper = getPaper();
+    if (!paper?.documentKey) return null;
+    const id = getReferenceId(paper.documentKey, fields.text);
+    const label = document.createElement("label");
+    label.className = "cite-to-read";
+    label.title = "Ticked references go to the \"Paper Toaster To-read\" folder in Google Drive when Google sync is on.";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    const text = document.createElement("span");
+    text.textContent = "Add to To-read folder";
+    label.append(box, text);
+    isReferenceChecked(id).then((checked) => { box.checked = checked; }).catch(() => {});
+
+    const describe = () => {
+      const metadata = getMetadata();
+      const current = getPaper() || paper;
+      return {
+        id,
+        documentKey: paper.documentKey,
+        paperTitle: current.title || "",
+        paperUrl: current.url || "",
+        text: fields.text,
+        title: metadata?.title || fields.title || "",
+        authors: metadata?.authors || [],
+        year: metadata?.year || fields.year || null,
+        venue: metadata?.venue || "",
+        doi: metadata?.doi || fields.doi || "",
+        arxiv: metadata?.arxiv || fields.arxiv || "",
+        url: fields.url || ""
+      };
+    };
+    box.addEventListener("change", () => {
+      setReferenceChecked(describe(), box.checked).catch((error) => {
+        console.warn("[Paper Toaster] Could not update the to-read list", error);
+        box.checked = !box.checked;
+      });
+    });
+    return {
+      element: label,
+      // Details found after the tick are written into the reference too.
+      refresh() {
+        if (box.checked && getMetadata()) setReferenceChecked(describe(), true).catch(() => {});
+      }
+    };
   }
 
   function jumpTo(entry, dest) {

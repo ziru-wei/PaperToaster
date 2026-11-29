@@ -160,24 +160,24 @@ test("first-level cards on the left grow leftward, mirrored around the title", a
   assert.ok(layout.minX < 0);
 });
 
-test("to-read files: one per red underline, pushed survives rewrites, trashed files stay away", async () => {
-  const { buildToReadMarkdown, parsePushed, syncToReadFolder, TO_READ_PUSHED_KEY, collectUnderlines } = await import("../src/sync/to-read-export.js");
-  const md = buildToReadMarkdown({ annotation: { text: "as in [12]", page: 3, createdAt: Date.UTC(2026, 10, 10, 14, 32) }, paper: { title: "A \"quoted\" paper", url: "https://x.org/a.pdf" } });
-  assert.match(md, /^---\npaper: "A \\"quoted\\" paper"\npaper_url: "https:\/\/x.org\/a.pdf"\npage: 3\ncreated: 2026-11-10T14:32:00Z\npushed: false\nread: false\n---\n\nas in \[12\]\n$/);
+test("to-read files: one per ticked reference, pushed survives rewrites, unticking trashes", async () => {
+  const { buildToReadMarkdown, parsePushed, syncToReadFolder, TO_READ_PUSHED_KEY, collectReferences } = await import("../src/sync/to-read-export.js");
+  const { TO_READ_REFERENCES_KEY } = await import("../src/storage/to-read-references.js");
+  const md = buildToReadMarkdown({ reference: {
+    title: "A \"quoted\" paper", authors: ["Ann A", "Bo B"], year: 2024, venue: "CHI", doi: "10.1/x",
+    paperTitle: "Citing paper", paperUrl: "https://x.org/a.pdf", text: "[12] A. A and B. B. 2024. A paper. CHI.", createdAt: Date.UTC(2026, 10, 10, 14, 32)
+  } });
+  assert.match(md, /^---\ntitle: "A \\"quoted\\" paper"\nauthors: "Ann A, Bo B"\nyear: 2024\nvenue: "CHI"\ndoi: "10.1\/x"\nurl: "https:\/\/doi.org\/10.1\/x"\ncited_in: "Citing paper"\ncited_in_url: "https:\/\/x.org\/a.pdf"\ncreated: 2026-11-10T14:32:00Z\npushed: false\n---\n\n\[12\] A. A/);
   assert.equal(parsePushed(md), false);
   assert.equal(parsePushed(md.replace("pushed: false", "pushed: True")), true);
   assert.equal(parsePushed(md.replace("pushed: false", "pushed: \"yes\"")), true);
 
-  const ann = (id, style, text) => ({ id, documentKey: "https://x.org/a.pdf", kind: "text", style, color: style === "underline" ? "red" : "yellow", text, page: 1, createdAt: 1 });
-  const entries = {
-    [entryId("papers", "https://x.org/a.pdf")]: { value: { title: "Paper A" } },
-    [entryId("paperAnnotations", "u1")]: { value: ann("u1", "underline", "first [1]") },
-    [entryId("paperAnnotations", "u2")]: { value: ann("u2", "underline", "second [2]") },
-    [entryId("paperAnnotations", "u3")]: { value: ann("u3", "underline", "third [3]") },
-    [entryId("paperAnnotations", "h1")]: { value: ann("h1", "fill", "a highlight") },
-    [entryId("paperAnnotations", "gone")]: { deleted: true }
-  };
-  assert.deepEqual(collectUnderlines(entries).map((item) => item.annotation.id), ["u1", "u2", "u3"]);
+  const ref = (id, title, extra = {}) => ({ id, documentKey: "https://x.org/a.pdf", paperTitle: "Paper A", text: `[1] ${title}. 2020.`, title, createdAt: 1, updatedAt: 1, ...extra });
+  const references = { r1: ref("r1", "First"), r2: ref("r2", "Second"), r3: ref("r3", "Third"), gone: { id: "gone", removed: true, updatedAt: 2 } };
+  const entries = { [entryId("settings", TO_READ_REFERENCES_KEY)]: { value: { references } } };
+  const collected = collectReferences(entries);
+  assert.deepEqual(collected.checked.map((item) => item.id), ["r1", "r2", "r3"]);
+  assert.deepEqual(collected.removed, ["gone"]);
 
   // A tiny Drive: files keyed by id, with content, appProperties and a clock.
   let clock = 0;
@@ -195,7 +195,7 @@ test("to-read files: one per red underline, pushed survives rewrites, trashed fi
         const content = parts[2] ? parts[2].split("\r\n\r\n").slice(1).join("\r\n\r\n").replace(/\r\n$/, "") : "";
         const fileId = id || `f${drive.size + 1}`;
         const prev = drive.get(fileId) || {};
-        drive.set(fileId, { ...prev, ...metadata, appProperties: { ...prev.appProperties, ...metadata.appProperties }, content: content || prev.content, modifiedTime: String(++clock), trashed: prev.trashed || false });
+        drive.set(fileId, { ...prev, ...metadata, appProperties: { ...prev.appProperties, ...metadata.appProperties }, content: content || prev.content, modifiedTime: String(++clock), trashed: "trashed" in metadata ? metadata.trashed : prev.trashed || false });
         return json({ id: fileId, modifiedTime: String(clock) });
       }
       const q = parsed.searchParams.get("q") || "";
@@ -211,29 +211,49 @@ test("to-read files: one per red underline, pushed survives rewrites, trashed fi
   assert.equal(first.written, 3);
   const notes = () => [...drive.values()].filter((file) => file.appProperties.paperToasterToRead === "note");
   assert.equal(notes().length, 3);
-  assert.ok(notes().every((file) => file.parents?.[0] === first.folderId && /paper: "Paper A"/.test(file.content)));
+  assert.ok(notes().every((file) => file.parents?.[0] === first.folderId && /cited_in: "Paper A"/.test(file.content)));
 
-  // The agent pushes u1 and trashes u3's file; nothing else changes.
-  const fileOf = (annotationId) => [...drive].find(([, file]) => file.appProperties.annotationId === annotationId);
-  const [u1Id, u1File] = fileOf("u1");
-  drive.set(u1Id, { ...u1File, content: u1File.content.replace("pushed: false", "pushed: true"), modifiedTime: String(++clock) });
-  fileOf("u3")[1].trashed = true;
+  // The agent pushes r1 and the user trashes r3's file; nothing else changes.
+  const fileOf = (referenceId) => [...drive].find(([, file]) => file.appProperties.annotationId === referenceId);
+  const [r1Id, r1File] = fileOf("r1");
+  drive.set(r1Id, { ...r1File, content: r1File.content.replace("pushed: false", "pushed: true"), modifiedTime: String(++clock) });
+  fileOf("r3")[1].trashed = true;
   const second = await syncToReadFolder(client, entries, storage);
   assert.deepEqual([second.read, second.written], [1, 0]);
-  assert.deepEqual(store[TO_READ_PUSHED_KEY], { u1: true });
+  assert.deepEqual(store[TO_READ_PUSHED_KEY], { r1: true });
 
-  // u1's text changes: the file is rewritten and stays pushed; u3 is not made again.
-  entries[entryId("paperAnnotations", "u1")].value = { ...ann("u1", "underline", "first, edited [1]") };
+  // r1 gains details: the file is rewritten and stays pushed; r3 is not made again.
+  references.r1 = ref("r1", "First", { authors: ["Ann A"], updatedAt: 5 });
   const third = await syncToReadFolder(client, entries, storage);
   assert.equal(third.written, 1);
-  assert.match(drive.get(u1Id).content, /pushed: true[\s\S]*first, edited/);
-  assert.equal(notes().length, 3);
-  assert.deepEqual(store[TO_READ_PUSHED_KEY], { u1: true });
+  assert.match(drive.get(r1Id).content, /authors: "Ann A"[\s\S]*pushed: true/);
+  assert.equal(fileOf("r3")[1].trashed, true);
 
-  // Marking u2 read in the Kanban rewrites its file with read: true.
-  entries[entryId("paperAnnotations", "u2")].value = { ...ann("u2", "underline", "second [2]"), read: true };
-  assert.equal((await syncToReadFolder(client, entries, storage)).written, 1);
-  assert.match(fileOf("u2")[1].content, /pushed: false\nread: true/);
+  // Unticking r2 trashes its file; ticking it again brings it back.
+  references.r2 = { id: "r2", removed: true, updatedAt: 6 };
+  assert.equal((await syncToReadFolder(client, entries, storage)).trashed, 1);
+  assert.equal(fileOf("r2")[1].trashed, true);
+  references.r2 = ref("r2", "Second", { updatedAt: 7 });
+  await syncToReadFolder(client, entries, storage);
+  assert.equal(fileOf("r2")[1].trashed, false);
+  assert.equal(notes().length, 3);
+});
+
+test("to-read references: tick, untick, and a join across devices", async () => {
+  const { getReferenceId, mergeToReadReferencesValue, setReferenceChecked, readToReadReferences, listCheckedReferences } = await import("../src/storage/to-read-references.js");
+  assert.equal(getReferenceId("doc", "[3] Same text"), getReferenceId("doc", "Same  text"));
+  assert.notEqual(getReferenceId("doc", "Same text"), getReferenceId("other", "Same text"));
+  const store = {};
+  const storage = { get: async (key) => ({ [key]: store[key] }), set: async (values) => Object.assign(store, values) };
+  await setReferenceChecked({ id: "a", documentKey: "doc", text: "A ref", title: "A" }, true, storage, 10);
+  await setReferenceChecked({ id: "b", documentKey: "doc", text: "B ref", title: "B" }, true, storage, 11);
+  await setReferenceChecked({ id: "b" }, false, storage, 12);
+  const value = await readToReadReferences(storage);
+  assert.deepEqual(listCheckedReferences(value).map((item) => item.id), ["a"]);
+  // Another device ticked c and, earlier, unticked a; a later tick of b there wins.
+  const other = { references: { c: { id: "c", text: "C", updatedAt: 20 }, a: { id: "a", removed: true, updatedAt: 5 }, b: { id: "b", text: "B ref", updatedAt: 30 } } };
+  const merged = mergeToReadReferencesValue(value, other);
+  assert.deepEqual(listCheckedReferences(merged).map((item) => item.id).sort(), ["a", "b", "c"]);
 });
 
 test("pen strokes: compact points, one ink record per page, erased by reach", async () => {

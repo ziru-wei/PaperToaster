@@ -2,6 +2,7 @@ import { GOOGLE_ALL_SCOPES, GoogleDriveClient, getGoogleToken, isGoogleSyncConfi
 import { captureChanges, entryId, mergeEntries, pruneDeletedParents, SYNC_SETTINGS_KEYS, pickSettings, stableJson } from "./sync-model.js";
 import { readSyncSnapshot, applySyncEntries } from "./sync-store.js";
 import { SAVED_VIEWS_STORAGE_KEY, mergeSavedViewsValue } from "../dashboard/saved-views.js";
+import { TO_READ_REFERENCES_KEY, mergeToReadReferencesValue } from "../storage/to-read-references.js";
 import { fetchLocalPdfFromDrive, syncLocalPdfs } from "./pdf-sync.js";
 import { markToReadNeedsAccess, syncToReadFolder } from "./to-read-export.js";
 
@@ -106,11 +107,12 @@ async function syncWithClient(client, account) {
     const pendingRevision = (await getGoogleSyncStatus()).pendingRevision || "";
     const snapshot = await readSyncSnapshot(account.id);
     const local = captureChanges(snapshot.previous, snapshot.current, deviceId);
-    const merged = mergeSavedViewsEntry(
-      pruneDeletedParents(pruneDeletedParents(mergeEntries(local, ...remote.map((replica) => replica.entries)))),
-      [local, ...remote.map((replica) => replica.entries)],
+    const replicas = [local, ...remote.map((replica) => replica.entries)];
+    const merged = mergeToReadReferencesEntry(mergeSavedViewsEntry(
+      pruneDeletedParents(pruneDeletedParents(mergeEntries(...replicas))),
+      replicas,
       deviceId
-    );
+    ), replicas, deviceId);
     const applied = await applySyncEntries(account.id, snapshot, merged);
     if (!applied) continue;
     if (applied.recordsChanged || applied.settingsChanged) {
@@ -254,13 +256,22 @@ export async function handleGoogleSyncMessage(message, sender) {
 // replica's copy view by view (each view keeps its latest edit). A join that
 // differs from the newest copy gets a new revision so it spreads to the rest.
 export function mergeSavedViewsEntry(merged, replicas, deviceId) {
-  const id = entryId("settings", SAVED_VIEWS_STORAGE_KEY);
+  return mergeSettingEntry(merged, replicas, deviceId, SAVED_VIEWS_STORAGE_KEY, mergeSavedViewsValue);
+}
+
+// The to-read references join the same way, reference by reference.
+export function mergeToReadReferencesEntry(merged, replicas, deviceId) {
+  return mergeSettingEntry(merged, replicas, deviceId, TO_READ_REFERENCES_KEY, mergeToReadReferencesValue);
+}
+
+function mergeSettingEntry(merged, replicas, deviceId, key, mergeValues) {
+  const id = entryId("settings", key);
   const winner = merged[id];
   if (!winner || winner.deleted) return merged;
   let value = winner.value;
   for (const entries of replicas) {
     const entry = entries[id];
-    if (entry && !entry.deleted && entry !== winner) value = mergeSavedViewsValue(value, entry.value);
+    if (entry && !entry.deleted && entry !== winner) value = mergeValues(value, entry.value);
   }
   if (stableJson(value) === stableJson(winner.value)) return merged;
   const clock = Math.max(Date.now(), ...replicas.map((entries) => entries[id]?.clock || 0)) + 1;
