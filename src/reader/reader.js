@@ -1339,18 +1339,32 @@ async function showAnnotationMenu(annotation, x, y) {
       }));
     }
   }
-  items.push(createSeparator(), createIconButton("trash", "Delete", async () => {
-    if (hasCard && !window.confirm("Delete this highlight? Its card, and the cards under it, are deleted too.")) return;
-    hidePopovers();
-    await deleteAnnotation(documentKey, annotation.id);
-    await syncMindMapPdf(documentKey).catch(() => {});
-    await reloadAnnotations();
-    notifyNotesChanged();
-  }, "danger"));
+  items.push(createSeparator(), createIconButton("trash", "Delete", () => removeAnnotation(annotation, { hasCard }), "danger"));
   elements.annotationMenu.replaceChildren(...items);
   const bounds = getAnnotationClientBounds(annotation.id);
   if (bounds) placePopover(elements.annotationMenu, (bounds.left + bounds.right) / 2, bounds.bottom, bounds.top);
   else placePopover(elements.annotationMenu, x, y);
+}
+
+// Deletes a highlight, underline or area (with its comment), from its menu
+// or with Backspace/Delete. Its mind map cards go too, after asking.
+async function removeAnnotation(annotation, { hasCard } = {}) {
+  if (hasCard === undefined) {
+    const nodes = await listMindMapNodes(documentKey).catch(() => []);
+    hasCard = nodes.some((node) => node.annotationId === annotation.id);
+  }
+  if (hasCard && !window.confirm("Delete this highlight? Its card, and the cards under it, are deleted too.")) return;
+  hidePopovers();
+  if (state.focusedAnnotationId === annotation.id) state.focusedAnnotationId = "";
+  if (state.commentEditingId === annotation.id) state.commentEditingId = "";
+  await deleteAnnotation(documentKey, annotation.id);
+  await syncMindMapPdf(documentKey).catch(() => {});
+  await reloadAnnotations();
+  notifyNotesChanged();
+}
+
+function isTypingTarget(target) {
+  return Boolean(target?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true'], [contenteditable='plaintext-only']"));
 }
 
 // ---------------------------------------------------------------- pen
@@ -1625,6 +1639,17 @@ document.addEventListener("keydown", (event) => {
     hidePopovers();
     if (state.areaMode) setAreaMode(false);
     if (state.inking) setInking(false);
+  }
+  // Backspace or Delete removes the selected highlight, underline, area or
+  // comment, wherever the pointer is, unless text is being typed.
+  if ((event.key === "Backspace" || event.key === "Delete") && !event.metaKey && !event.ctrlKey && !event.altKey
+      && !event.isComposing && !isTypingTarget(event.target) && !isTypingTarget(document.activeElement)) {
+    const annotation = state.annotations.find((item) => item.id === state.focusedAnnotationId);
+    if (annotation && annotation.kind !== "ink") {
+      event.preventDefault();
+      removeAnnotation(annotation);
+      return;
+    }
   }
   if (state.inking && (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
     event.preventDefault();
