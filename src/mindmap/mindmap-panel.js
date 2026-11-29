@@ -566,6 +566,18 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     for (const id of nodeIds) {
       const moved = moveNode(nodes, id, parentId, position);
       if (!moved) continue;
+      // A card dragged up/down (or sideways) is drawn off its layout place,
+      // but its children are laid out from that place. So a card joining it
+      // takes the same shift as the card it lands next to (its parent when
+      // it is the first child), and shows up right beside it.
+      if (parentId && parentId !== ROOT_ID) {
+        const siblings = getChildren(nodes, parentId).filter((item) => item.id !== id);
+        const anchor = siblings.length
+          ? siblings[Math.max(0, Math.min(siblings.length - 1, (position ?? siblings.length) - 1))]
+          : nodes.find((node) => node.id === parentId);
+        moved.dy = Math.round(Number(anchor?.dy) || 0);
+        moved.dx = Math.round(Number(anchor?.dx) || 0);
+      }
       if (!parentId && side) moved.side = side;
       nodes = nodes.map((node) => node.id === id ? moved : node);
       putNodes.push(moved);
@@ -580,7 +592,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   // trees) move by (dx, dy); each selected card in the paper's tree keeps the
   // height it was dragged to, alone (its x stays in its level's column).
   // `strokeIds`: selected pen strokes, moved by (dx, dy) in the same undo step.
-  async function moveDraggedCards(nodeIds, dx, dy, { strokeIds = new Set() } = {}) {
+  async function moveDraggedCards(nodeIds, dx, dy, { strokeIds = new Set(), free = false } = {}) {
     const now = Date.now();
     const byId = new Map(state.nodes.map((node) => [node.id, node]));
     const putNodes = [];
@@ -595,8 +607,10 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         if (floated) putNodes.push(floated);
         continue;
       }
+      // With Shift held a tree card moves sideways too, off its column.
       const offset = Math.round((Number(node.dy) || 0) + dy);
-      if (offset !== (Number(node.dy) || 0)) putNodes.push({ ...node, dy: offset, updatedAt: now });
+      const offsetX = Math.round((Number(node.dx) || 0) + (free ? dx : 0));
+      if (offset !== (Number(node.dy) || 0) || offsetX !== (Number(node.dx) || 0)) putNodes.push({ ...node, dy: offset, dx: offsetX, updatedAt: now });
     }
     const ink = strokeIds.size ? movedStrokes(strokeIds, dx, dy) : null;
     if (putNodes.length || ink) await commit({ putNodes }, { ink });
@@ -1496,6 +1510,14 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       for (const [id, box] of sub.boxes) boxes.set(id, { ...box, x: box.x + dx, y: box.y + dy });
       for (const link of sub.links) allLinks.push({ ...link, x1: link.x1 + dx, y1: link.y1 + dy, x2: link.x2 + dx, y2: link.y2 + dy });
     }
+    // A card Shift-dragged sideways is drawn that far from its column, by
+    // itself; its links stretch to follow it.
+    const shiftX = (id) => Number(state.nodes.find((item) => item.id === id)?.dx) || 0;
+    for (const [id, box] of boxes) if (shiftX(id)) boxes.set(id, { ...box, x: box.x + shiftX(id) });
+    for (const link of allLinks) {
+      link.x1 += shiftX(link.from);
+      link.x2 += shiftX(link.to);
+    }
     let width = tree.width;
     let height = tree.height;
     for (const [id, box] of boxes) {
@@ -2096,7 +2118,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         { icon: node.handwritten ? "type" : "pen-line", label: node.handwritten ? "Regular font" : "Handwritten font", run: () => updateNode(nodeId, { handwritten: !node.handwritten }) }
       ],
       [
-        Number(node.dy) ? { icon: "rotate-ccw-clock", label: "Reset position", run: () => updateNode(nodeId, { dy: 0 }) } : null,
+        Number(node.dy) || Number(node.dx) ? { icon: "rotate-ccw-clock", label: "Reset position", run: () => updateNode(nodeId, { dy: 0, dx: 0 }) } : null,
         Number(node.width) ? { icon: "rotate-ccw-clock", label: "Reset width", run: () => updateNode(nodeId, { width: 0 }) } : null,
         node.annotationId ? { icon: "external-link", label: "Go to PDF", run: () => jumpTo(nodeId) } : null
       ]
@@ -2434,8 +2456,9 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
             // keep the height they were dragged to, in their own column.
             const dx = (lastPointer.x - start.x - panShift.x) / state.zoom;
             const dy = (lastPointer.y - start.y - panShift.y) / state.zoom;
-            if (Math.hypot(allFloating || state.selectedStrokes.size ? dx : 0, dy) < 2) return settle();
-            moveDraggedCards(dragIds, dx, dy, { strokeIds: state.selectedStrokes });
+            const free = Boolean(lastPointer.shift);
+            if (Math.hypot(allFloating || free || state.selectedStrokes.size ? dx : 0, dy) < 2) return settle();
+            moveDraggedCards(dragIds, dx, dy, { strokeIds: state.selectedStrokes, free });
           } else {
             // The moved card is kept in view (say, after crossing to the other side).
             moveCards(dragIds, target.parentId, target.index, target.side).then(() => revealNode(nodeId));
@@ -2676,6 +2699,23 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   });
   canvas.addEventListener("blur", releaseSpace);
   window.addEventListener("blur", releaseSpace);
+  // Backspace/Delete removes what is selected on the map wherever the focus
+  // went (a toolbar button, the pen kit, the page around the panel), as long
+  // as the last click was on the map and no text is being typed.
+  let lastPressInMap = false;
+  document.addEventListener("pointerdown", (event) => {
+    lastPressInMap = canvas.contains(event.target);
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Backspace" && event.key !== "Delete") return;
+    if (event.defaultPrevented || event.target === canvas || event.isComposing) return;
+    if (!state.visible || state.view !== "map" || !lastPressInMap) return;
+    const target = event.target;
+    if (target?.closest?.("textarea, input, select, [contenteditable]:not([contenteditable='false'])")) return;
+    if (!state.selectedLinkId && !state.selectedStrokes.size && ![...state.selected].some((id) => id !== ROOT_ID)) return;
+    handleKeydown(event);
+  });
+
   // Cmd/Ctrl+Z works anywhere in the panel, not only on the focused canvas.
   root.addEventListener("keydown", (event) => {
     if (event.target === canvas || event.target.closest("textarea, input")) return;
