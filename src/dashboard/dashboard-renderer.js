@@ -1493,6 +1493,7 @@ function createPaperCard({
         footer.append(content);
       }
     });
+  orderCardFooter(footer);
 
   main.append(footer);
   if (showCover) {
@@ -1500,6 +1501,18 @@ function createPaperCard({
   }
   card.append(main);
   return card;
+}
+
+// A card's footer reads star, mind map, the values it has, and last the "+"
+// of label columns still empty, so the add buttons don't sit between values.
+function orderCardFooter(footer) {
+  const items = [...footer.children];
+  const isEmptyLabel = (item) => Boolean(item.querySelector?.(":scope > .paper-group-control > .paper-group-button.empty"));
+  const star = items.filter((item) => item.classList.contains("paper-star"));
+  const map = items.filter((item) => item.classList.contains("paper-map-indicator"));
+  const empty = items.filter(isEmptyLabel);
+  const rest = items.filter((item) => !star.includes(item) && !map.includes(item) && !empty.includes(item));
+  footer.append(...star, ...map, ...rest, ...empty);
 }
 
 // Card titles and short notes either wrap or stay on one line; right-click

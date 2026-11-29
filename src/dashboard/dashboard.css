@@ -306,12 +306,6 @@ button:disabled {
   color: #b42318;
 }
 
-@media (max-width: 760px) {
-  .dashboard-google-sync {
-    align-self: flex-end;
-  }
-}
-
 .muted {
   color: #707070;
 }
@@ -1043,6 +1037,7 @@ body.pdf-drop-active::after {
 .paper-card {
   position: relative;
   z-index: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -1527,14 +1522,36 @@ body.pdf-drop-active::after {
     transform: none;
   }
 
+  /* The buttons share the first row (sync, split screen and settings at its
+     right end); the view switch and the status wrap onto rows of their own. */
   .dashboard-header {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 14px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 7px;
+  }
+
+  .dashboard-header::after {
+    order: 9;
+    flex-basis: 100%;
+    content: "";
+  }
+
+  .paper-view-switch {
+    order: 10;
+    max-width: 100%;
+    margin-inline: auto;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .dashboard-status {
+    order: 11;
+    flex-basis: 100%;
+    text-align: center;
   }
 
   .dashboard-controls {
-    width: 100%;
+    width: auto;
     flex-wrap: nowrap;
     align-items: center;
     justify-content: flex-start;
@@ -1569,9 +1586,10 @@ body.pdf-drop-active::after {
     width: min(124px, calc(100vw - 24px));
   }
 
+  /* minmax(0, …): a one-line title must not stretch the column past the window. */
   .paper-card-group-grid,
   .comparison-record-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .dashboard-record-layout.has-papers.has-comparisons {
@@ -1587,8 +1605,10 @@ body.pdf-drop-active::after {
     padding-block: 6px 5px;
   }
 
-  .paper-title {
+  /* Titles set to wrap keep wrapping; the rest go to one clipped line. */
+  .paper-title:not(.wrap) {
     display: block;
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     -webkit-line-clamp: unset;
@@ -1617,7 +1637,7 @@ body.pdf-drop-active::after {
   }
 
   .dashboard-header {
-    gap: 12px;
+    gap: 10px 6px;
     padding-bottom: 12px;
   }
 
@@ -1776,7 +1796,7 @@ body.pdf-drop-active::after {
 /* Gallery view */
 
 .paper-card-group-grid.paper-gallery-grid {
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 12px;
 }
 
