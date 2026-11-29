@@ -29,6 +29,7 @@ import {
 } from "./mindmap-model.js";
 import { layoutMindMap, layoutTwoSidedMindMap } from "./mindmap-layout.js";
 import { buildSectionCards } from "./section-map.js";
+import { getAreaHighlights, isAreaImageCurrent } from "../pdf/render-area.js";
 import {
   getAnnotationImages,
   getPageInkStrokes,
@@ -251,10 +252,55 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     state.columnNotes = notes.map?.columnNotes && typeof notes.map.columnNotes === "object" ? notes.map.columnNotes : {};
     const areaIds = notes.annotations.filter((annotation) => annotation.kind === "area").map((annotation) => annotation.id);
     state.images = areaIds.length ? await getAnnotationImages(areaIds) : new Map();
+    if (documentKey !== state.documentKey) return;
+    void refreshAreaImages(documentKey);
     const ids = new Set(state.nodes.map((node) => node.id));
     state.selected = new Set([...state.selected].filter((id) => ids.has(id)));
     if (state.primary !== ROOT_ID && !ids.has(state.primary)) state.primary = [...state.selected][0] || ROOT_ID;
     render();
+  }
+
+  // An area card is a place in the PDF. Its pixels are drawn from the paper's
+  // PDF here when the cached ones are missing or were drawn for another place
+  // (resized in the Reader, synced from another device, or cached as a
+  // screenshot before areas were kept as places).
+  const areaRendering = new Set();   // rect keys being drawn
+  const areaUnavailable = new Map(); // documentKey -> when its PDF was missing
+  async function refreshAreaImages(documentKey) {
+    const missedAt = areaUnavailable.get(documentKey);
+    if (missedAt && Date.now() - missedAt < 30_000) return;
+    const areas = [...state.annotations.values()].filter((annotation) => (
+      annotation.kind === "area" &&
+      !isAreaImageCurrent(state.images.get(annotation.id), annotation) &&
+      !areaRendering.has(`${annotation.id}@${areaKeyOf(annotation)}`)
+    ));
+    if (!areas.length) return;
+    const keys = areas.map((annotation) => `${annotation.id}@${areaKeyOf(annotation)}`);
+    keys.forEach((key) => areaRendering.add(key));
+    try {
+      const { renderAreasFromPaper } = await import("./area-pdf.js");
+      const images = await renderAreasFromPaper(documentKey, areas);
+      if (documentKey !== state.documentKey || !images.size) return;
+      for (const [id, image] of images) {
+        const annotation = state.annotations.get(id);
+        if (annotation && isAreaImageCurrent(image, annotation)) state.images.set(id, image);
+      }
+      render();
+    } catch {
+      areaUnavailable.set(documentKey, Date.now());
+      if (documentKey === state.documentKey) render();
+    } finally {
+      keys.forEach((key) => areaRendering.delete(key));
+    }
+  }
+
+  function areaKeyOf(annotation) {
+    const rect = annotation.rects?.[0];
+    return rect ? `${rect.page || annotation.page}:${rect.x1},${rect.y1},${rect.x2},${rect.y2}` : "";
+  }
+
+  function isAreaLoading(annotation) {
+    return areaRendering.has(`${annotation.id}@${areaKeyOf(annotation)}`);
   }
 
   function pushHistory(entry) {
@@ -779,13 +825,15 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     render();
   }
 
-  // An area's image with the page's pen strokes that fall in it (drawn here
-  // or in the Reader). Strokes are in PDF coordinates (y up).
+  // An area of the PDF: its pixels, then, live from the annotations, the
+  // highlights and underlines and the pen strokes on its page that fall in it
+  // (made here or in the Reader). Both are in PDF coordinates (y up).
   function createAreaFigure(img, annotation) {
     const figure = el("span", "mindmap-area-figure");
     const rect = annotation.rects[0];
     figure.append(img);
     if (rect) {
+      figure.append(createAreaHighlights(annotation));
       figure.append(createInkSurface({
         viewBox: [rect.x1, -rect.y2, rect.x2 - rect.x1, rect.y2 - rect.y1],
         transform: "scale(1 -1)",
@@ -794,6 +842,40 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       }));
     }
     return figure;
+  }
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  // The Reader's highlight colors (reader.css --hl-*).
+  const AREA_HIGHLIGHT_FILLS = { yellow: "#ffd60a", green: "#6fd66b", cyan: "#35d0e6", gray: "#9a9a9a" };
+  const AREA_UNDERLINE = "#e5484d";
+
+  function createAreaHighlights(area) {
+    const rect = area.rects[0];
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "mindmap-area-highlights");
+    svg.setAttribute("viewBox", [rect.x1, -rect.y2, rect.x2 - rect.x1, rect.y2 - rect.y1].map((n) => Math.round(n * 1000) / 1000).join(" "));
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    const group = document.createElementNS(SVG_NS, "g");
+    group.setAttribute("transform", "scale(1 -1)");
+    for (const { annotation, rects } of getAreaHighlights(state.annotations.values(), area)) {
+      const underline = annotation.style === "underline";
+      for (const item of rects) {
+        const x = Math.min(item.x1, item.x2), y = Math.min(item.y1, item.y2);
+        const width = Math.abs(item.x2 - item.x1), height = Math.abs(item.y2 - item.y1);
+        const shape = document.createElementNS(SVG_NS, "rect");
+        if (underline) {
+          // A line along the bottom of the text (y is up, so the bottom is the smaller y).
+          Object.entries({ x, y, width, height: 1.4, fill: AREA_UNDERLINE }).forEach(([key, value]) => shape.setAttribute(key, value));
+        } else {
+          Object.entries({ x, y, width, height, rx: 1, fill: AREA_HIGHLIGHT_FILLS[annotation.color] || AREA_HIGHLIGHT_FILLS.yellow, "fill-opacity": 0.45 })
+            .forEach(([key, value]) => shape.setAttribute(key, value));
+        }
+        group.append(shape);
+      }
+    }
+    svg.append(group);
+    return svg;
   }
 
   // ------------------------------------------------------------ pen on an area card
@@ -1142,7 +1224,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         fragment.append(handle);
       } else {
         const placeholder = el("div", "mindmap-card-placeholder");
-        placeholder.textContent = "Open the paper to load this image";
+        placeholder.textContent = isAreaLoading(annotation) ? "Drawing this area from the PDF…" : "Open the paper to load this image";
         fragment.append(placeholder);
       }
     }

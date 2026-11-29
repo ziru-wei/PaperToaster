@@ -15,6 +15,7 @@ import {
   getReaderSourceUrl
 } from "../storage/document-key.js";
 import { fetchPdfBytes } from "../pdf/fetch-pdf.js";
+import { isAreaImageCurrent, renderAreaFromPdf } from "../pdf/render-area.js";
 import { fetchPdfBytesViaSitePage } from "../pdf/fetch-pdf-via-page.js";
 import { readLocalPdfBytes } from "../document/local-pdf-import.js";
 import { getLibraryPaperSummary } from "../storage/library-store.js";
@@ -45,8 +46,7 @@ import {
   clientRectsToPageRects,
   containsPoint,
   mergeLineRects,
-  pdfRectToPercentBox,
-  pdfRectToViewportRect
+  pdfRectToPercentBox
 } from "./reader-geometry.js";
 
 const VENDOR = chrome.runtime.getURL("vendor/pdfjs/");
@@ -1389,39 +1389,22 @@ $("spreadToggle").addEventListener("click", () => setSpread(!state.spread));
 
 // ---------------------------------------------------------------- area images
 
-// Renders just the selected rectangle, at a resolution that does not depend
-// on the current zoom, so every device ends up with the same image.
+// The area's pixels, drawn from the PDF and cached for the mind map (which
+// draws the highlights and pen strokes over them itself).
 async function renderAreaImage(annotation) {
-  const rect = annotation.rects[0];
-  if (!rect || !state.pdf) return;
-  const page = await state.pdf.getPage(rect.page || annotation.page);
-  const base = page.getViewport({ scale: 1 });
-  const [bx1, , bx2] = pdfRectToViewportRect(rect, base);
-  const scale = Math.max(1, Math.min(3, 900 / Math.max(1, Math.abs(bx2 - bx1))));
-  const viewport = page.getViewport({ scale });
-  const [vx1, vy1, vx2, vy2] = pdfRectToViewportRect(rect, viewport);
-  const left = Math.floor(Math.min(vx1, vx2));
-  const top = Math.floor(Math.min(vy1, vy2));
-  const width = Math.max(1, Math.ceil(Math.abs(vx2 - vx1)));
-  const height = Math.max(1, Math.ceil(Math.abs(vy2 - vy1)));
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  context.fillStyle = "#fff";
-  context.fillRect(0, 0, width, height);
-  await page.render({ canvas, canvasContext: context, viewport, transform: [1, 0, 0, 1, -left, -top], intent: "print" }).promise;
-  await putAnnotationImage({ annotationId: annotation.id, dataUrl: canvas.toDataURL("image/webp", 0.9), width, height });
+  const image = await renderAreaFromPdf(state.pdf, annotation);
+  if (image) await putAnnotationImage(image);
 }
 
-// Area selections that synced from another device have no image here yet.
+// Areas synced from another device, resized elsewhere, or cached before areas
+// were kept as places get their pixels drawn again.
 async function ensureAreaImages() {
   const areas = state.annotations.filter((annotation) => annotation.kind === "area");
-  if (!areas.length) return;
+  if (!areas.length || !state.pdf) return;
   const existing = await getAnnotationImages(areas.map((annotation) => annotation.id));
   let rendered = false;
   for (const annotation of areas) {
-    if (existing.has(annotation.id)) continue;
+    if (isAreaImageCurrent(existing.get(annotation.id), annotation)) continue;
     await renderAreaImage(annotation).catch(() => {});
     rendered = true;
   }
