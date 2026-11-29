@@ -655,7 +655,10 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   async function finishEditing(nodeId, value, commitChange) {
     if (state.editingId !== nodeId) return;
     state.editingId = null;
-    const text = String(value || "").replace(/\s+/g, " ").trim();
+    // The title is one line; a card's text keeps its lines (and "- " bullets).
+    const text = nodeId === ROOT_ID
+      ? String(value || "").replace(/\s+/g, " ").trim()
+      : String(value || "").replace(/\r/g, "").split("\n").map((line) => line.replace(/[ \t]+$/, "")).join("\n").replace(/^\n+|\n+$/g, "");
     if (nodeId === ROOT_ID) {
       if (commitChange && text !== (state.rootTitle || state.title)) {
         await saveMindMap(state.documentKey, { rootTitle: text === state.title ? "" : text });
@@ -718,7 +721,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   function makeInlineEditable(element, { key, value, placeholder = "", multiline = true, onFinish }) {
     const draft = state.editDraft?.key === key ? state.editDraft.text : null;
     element.textContent = draft ?? value;
-    element.classList.remove("placeholder", "folded");
+    element.classList.remove("placeholder", "folded", "has-list");
     element.classList.add("inline-editing");
     element.dataset.editKey = key;
     element.dataset.placeholder = placeholder;
@@ -726,7 +729,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     if (element.contentEditable !== "plaintext-only") element.contentEditable = "true";
     element.spellcheck = false;
     let done = false;
-    const read = () => element.innerText.replace(/\n$/, "");
+    const read = () => element.innerText.replace(/\u00a0/g, " ").replace(/\n$/, "");
     const finish = (save) => {
       if (done) return;
       done = true;
@@ -742,13 +745,27 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     element.addEventListener("keydown", (event) => {
       event.stopPropagation();
       if (event.isComposing) return;
-      if (event.key === "Enter" && (!event.shiftKey || !multiline)) {
+      // One-line fields finish on Return. In a card's text Return starts a
+      // new line (continuing a "- " bullet), and ⌘/Ctrl+Return, Esc or a
+      // click elsewhere finishes, keeping the text.
+      if (event.key === "Enter" && (!multiline || event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         finish(true);
         canvas.focus({ preventScroll: true });
+      } else if (event.key === "Enter" && multiline && !event.shiftKey) {
+        const line = currentLine(element);
+        if (/^\s*[-*•]\s/.test(line)) {
+          event.preventDefault();
+          // An empty bullet ends the list; otherwise the next line is a bullet too.
+          if (/^\s*[-*•]\s$/.test(line)) {
+            for (let i = 0; i < line.length; i += 1) document.execCommand("delete");
+          } else {
+            document.execCommand("insertText", false, `\n${line.match(/^\s*[-*•]/)[0]} `);
+          }
+        }
       } else if (event.key === "Escape") {
         event.preventDefault();
-        finish(false);
+        finish(multiline);
         canvas.focus({ preventScroll: true });
       }
     });
@@ -758,6 +775,66 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       // Removed by a re-render: the next render puts the edit back.
       if (element.isConnected) finish(true);
     });
+  }
+
+  // The line the caret is on, up to the caret, in an element being edited.
+  function currentLine(element) {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return "";
+    const range = selection.getRangeAt(0).cloneRange();
+    range.setStart(element, 0);
+    // The editor may put new lines in <div>s or <br>s, which toString() drops.
+    let text = "";
+    const walk = (parent) => {
+      for (const child of parent.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) text += child.data;
+        else if (child.nodeName === "BR") text += "\n";
+        else {
+          if (/^(DIV|P)$/.test(child.nodeName) && text) text += "\n";
+          walk(child);
+        }
+      }
+    };
+    walk(range.cloneContents());
+    return text.split("\n").at(-1) || "";
+  }
+
+  // A card's typed text: its lines, with runs of "- " lines as a bullet list.
+  function renderNoteText(element, text) {
+    const lines = String(text).split("\n");
+    if (!lines.some((line) => /^\s*[-*•] /.test(line))) {
+      element.textContent = text;
+      return;
+    }
+    element.classList.add("has-list");
+    const parts = [];
+    let list = null;
+    let paragraph = [];
+    const flush = () => {
+      if (!paragraph.length) return;
+      const block = el("div", "mindmap-note-line");
+      block.textContent = paragraph.join("\n");
+      parts.push(block);
+      paragraph = [];
+    };
+    for (const line of lines) {
+      const bullet = line.match(/^\s*[-*•] (.*)$/);
+      if (bullet) {
+        flush();
+        if (!list) {
+          list = el("ul", "mindmap-note-list");
+          parts.push(list);
+        }
+        const item = el("li");
+        item.textContent = bullet[1];
+        list.append(item);
+      } else {
+        list = null;
+        paragraph.push(line);
+      }
+    }
+    flush();
+    element.replaceChildren(...parts);
   }
 
   // After a render, focuses the element being edited and puts the caret where
@@ -1233,7 +1310,9 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     const editing = state.editingId === node.id;
     if (text || annotation?.kind !== "area" || editing) {
       const body = el("div", "mindmap-card-text");
-      body.textContent = text || "Empty card";
+      // Typed text can have lines and "- " bullets; a highlight's quote is plain.
+      if (text && node.text) renderNoteText(body, text);
+      else body.textContent = text || "Empty card";
       body.classList.toggle("placeholder", !text);
       // Cards show their whole text unless folded from the right-click menu.
       body.classList.toggle("folded", Boolean(node.folded));
@@ -1307,6 +1386,18 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       card.classList.toggle("tinted", Boolean(node.tinted) && node.theme !== "dark");
       applyCardColor(card, node);
       card.append(createCardContent(node));
+      // Any card can be made wider or narrower from its bottom-right corner
+      // (an area card resizes its image there instead).
+      if (Number(node.width) > 0) {
+        card.style.width = `${node.width}px`;
+        card.classList.add("sized");
+      }
+      if (!card.querySelector("[data-resize]")) {
+        const handle = el("span", "mindmap-resize");
+        handle.title = "Drag to change the width";
+        handle.dataset.resizeWidth = node.id;
+        card.append(handle);
+      }
       const count = (children.get(node.id) || []).length;
       if (count) {
         const toggle = el("button", "mindmap-collapse");
@@ -1871,6 +1962,31 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     window.addEventListener("pointerup", up, true);
   }
 
+  // Dragging a card's bottom-right corner sets its width (kept on the card).
+  function startWidthResize(event, nodeId) {
+    const node = state.nodes.find((item) => item.id === nodeId);
+    const card = cards.querySelector(`.mindmap-card[data-node-id="${CSS.escape(nodeId)}"]`);
+    if (!node || !card) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = card.getBoundingClientRect().width / state.zoom;
+    let width = startWidth;
+    card.classList.add("sized");
+    const move = (moveEvent) => {
+      width = Math.max(60, Math.min(600, startWidth + (moveEvent.clientX - startX) / state.zoom));
+      card.style.width = `${width}px`;
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      if (Math.abs(width - startWidth) >= 2) updateNode(nodeId, { width: Math.round(width) });
+      else render();
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+  }
+
   // ---- Right-click menu on a card
   const contextMenu = el("div", "mindmap-context-menu");
   contextMenu.hidden = true;
@@ -1944,6 +2060,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       ],
       [
         Number(node.dy) ? { icon: "rotate-ccw-clock", label: "Reset position", run: () => updateNode(nodeId, { dy: 0 }) } : null,
+        Number(node.width) ? { icon: "rotate-ccw-clock", label: "Reset width", run: () => updateNode(nodeId, { width: 0 }) } : null,
         node.annotationId ? { icon: "external-link", label: "Go to PDF", run: () => jumpTo(nodeId) } : null
       ]
     ].map((group) => group.filter(Boolean)).filter((group) => group.length);
@@ -2141,6 +2258,11 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         return;
       }
       if (state.selectedLinkId) selectLink("");
+      const widthHandle = event.target.closest?.("[data-resize-width]");
+      if (widthHandle) {
+        startWidthResize(event, widthHandle.dataset.resizeWidth);
+        return;
+      }
       const resizeHandle = event.target.closest?.("[data-resize]");
       if (resizeHandle) {
         startResize(event, resizeHandle.dataset.resize);
