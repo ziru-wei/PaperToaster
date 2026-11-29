@@ -4,23 +4,30 @@
 //
 // Enter saves, Shift+Enter starts a new line (continuing a bullet), Escape
 // cancels. A line typed as "- " becomes a bullet; it is stored as "- ".
+// Tab indents the line (a nested bullet), Shift+Tab outdents it. Each level
+// is stored as two spaces before the "- " and shown as two em spaces.
 
 const BULLET = "• ";
-const BULLET_LINE = /(^|\n)- /g;
+const BULLET_LINE = /(^|\n)([ \u2003]*)- /g;
+const INDENT = "\u2003\u2003";
 
-// Stored text → shown text: "- " at a line start shows as a bullet.
+// Stored text → shown text: "- " at a line start shows as a bullet, and
+// leading spaces show as wide spaces so nesting reads clearly.
 export function formatShortNote(note) {
-  return String(note || "").replace(BULLET_LINE, `$1${BULLET}`);
+  return String(note || "")
+    .replace(/^ +/gm, (spaces) => "\u2003".repeat(spaces.length))
+    .replace(BULLET_LINE, `$1$2${BULLET}`);
 }
 
 // Shown text → stored text.
 export function parseShortNote(text) {
   return String(text || "")
     .replace(/\r\n?/g, "\n")
-    .replace(/(^|\n)• /g, "$1- ")
+    .replace(/^[\u2003\t]+/gm, (indent) => indent.replace(/\t/g, "  ").replace(/\u2003/g, " "))
+    .replace(/(^|\n)( *)• /g, "$1$2- ")
     .replace(/[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    .replace(/^\n+|\s+$/g, "");
 }
 
 // `element` shows the note; clicking it edits in place. `onSave(text)` gets
@@ -69,11 +76,24 @@ export function attachShortNoteEditor(element, { value = "", placeholder = "Shor
       const { text, caret } = readCaret(element);
       const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
       const line = text.slice(lineStart, caret);
-      if (line === BULLET) {
-        // Shift+Enter on an empty bullet ends the list.
+      const bullet = line.match(/^(\u2003*)• /);
+      if (bullet && line === bullet[0] && bullet[1]) {
+        // Shift+Enter on an empty nested bullet moves it out a level…
+        outdentLine(element, text, caret);
+      } else if (bullet && line === bullet[0]) {
+        // …and on an empty top-level bullet ends the list.
         replaceText(element, text.slice(0, lineStart) + text.slice(caret), lineStart);
       } else {
-        insertText(element, line.startsWith(BULLET) ? `\n${BULLET}` : "\n");
+        // A new line under a bullet is a bullet at the same level.
+        insertText(element, bullet ? `\n${bullet[0]}` : "\n");
+      }
+    } else if (event.key === "Tab") {
+      event.preventDefault();
+      const { text, caret } = readCaret(element);
+      if (event.shiftKey) outdentLine(element, text, caret);
+      else {
+        const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
+        replaceText(element, text.slice(0, lineStart) + INDENT + text.slice(lineStart), caret + INDENT.length);
       }
     } else if (event.key === "Escape") {
       event.preventDefault();
@@ -85,7 +105,7 @@ export function attachShortNoteEditor(element, { value = "", placeholder = "Shor
   // "- " at a line start turns into a bullet as it is typed.
   const handleInput = () => {
     const { text, caret } = readCaret(element);
-    if (!/(^|\n)- /.test(text)) return;
+    if (!/(^|\n)[\u2003]*- /.test(text)) return;
     replaceText(element, formatShortNote(text), caret);
   };
 
@@ -132,6 +152,14 @@ export function attachShortNoteEditor(element, { value = "", placeholder = "Shor
       editing = false;
     }
   };
+}
+
+// Removes one level of indent from the caret's line.
+function outdentLine(element, text, caret) {
+  const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
+  const indent = text.slice(lineStart).match(/^\u2003{1,2}/)?.[0] || "";
+  if (!indent) return;
+  replaceText(element, text.slice(0, lineStart) + text.slice(lineStart + indent.length), Math.max(lineStart, caret - indent.length));
 }
 
 function readCaret(element) {
