@@ -822,6 +822,24 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
             document.execCommand("insertText", false, `\n${line.match(/^\s*[-*•]/)[0]} `);
           }
         }
+      } else if (event.key === "Tab" && multiline) {
+        // Tab nests the line's bullet a level deeper (two spaces), Shift+Tab
+        // brings it back out.
+        event.preventDefault();
+        const line = currentLine(element);
+        const offset = line.length;
+        if (event.shiftKey) {
+          const indent = line.match(/^ {1,2}/)?.[0] || "";
+          if (!indent) return;
+          moveCaretBack(offset);
+          for (let i = 0; i < indent.length; i += 1) document.execCommand("forwardDelete");
+          moveCaretForward(offset - indent.length);
+        } else {
+          moveCaretBack(offset);
+          document.execCommand("insertText", false, "  ");
+          moveCaretForward(offset);
+        }
+        state.editDraft = { key, text: read() };
       } else if (event.key === "Escape") {
         event.preventDefault();
         finish(multiline);
@@ -834,6 +852,18 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       // Removed by a re-render: the next render puts the edit back.
       if (element.isConnected) finish(true);
     });
+  }
+
+  // Moves the collapsed caret by characters within the line being edited.
+  function moveCaretBack(count) {
+    const selection = window.getSelection();
+    selection.collapseToStart();
+    for (let i = 0; i < count; i += 1) selection.modify("move", "backward", "character");
+  }
+
+  function moveCaretForward(count) {
+    const selection = window.getSelection();
+    for (let i = 0; i < count; i += 1) selection.modify("move", "forward", "character");
   }
 
   // The line the caret is on, up to the caret, in an element being edited.
@@ -877,7 +907,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       paragraph = [];
     };
     for (const line of lines) {
-      const bullet = line.match(/^\s*[-*•] (.*)$/);
+      const bullet = line.match(/^(\s*)[-*•] (.*)$/);
       if (bullet) {
         flush();
         if (!list) {
@@ -885,7 +915,13 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
           parts.push(list);
         }
         const item = el("li");
-        item.textContent = bullet[1];
+        // Every two leading spaces nest the bullet one level (Tab while editing).
+        const level = Math.min(6, Math.floor(bullet[1].replace(/\t/g, "  ").length / 2));
+        if (level) {
+          item.dataset.level = String(level);
+          item.style.marginLeft = `${level * 1.2}em`;
+        }
+        item.textContent = bullet[2];
         list.append(item);
       } else {
         list = null;

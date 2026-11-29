@@ -1123,6 +1123,19 @@ section.kanban-column.drop-after {
   margin: 0;
 }
 
+/* Nested bullets (Tab while editing): hollow, then square, like a document. */
+.mindmap-card-text .mindmap-note-list li[data-level="1"],
+.mindmap-card-text .mindmap-note-list li[data-level="3"],
+.mindmap-card-text .mindmap-note-list li[data-level="5"] {
+  list-style-type: circle;
+}
+
+.mindmap-card-text .mindmap-note-list li[data-level="2"],
+.mindmap-card-text .mindmap-note-list li[data-level="4"],
+.mindmap-card-text .mindmap-note-list li[data-level="6"] {
+  list-style-type: square;
+}
+
 /* Typed lines keep their breaks. */
 .mindmap-card-text {
   white-space: pre-wrap;
