@@ -35,7 +35,6 @@ export function createSelectionPanelController({
       remove.type = "button";
       remove.className = "selection-quote-card-remove";
       remove.setAttribute("aria-label", "Remove this quote");
-      remove.title = "Remove";
       remove.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();

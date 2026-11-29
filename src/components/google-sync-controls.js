@@ -42,7 +42,6 @@ export function initializeGoogleSyncControls(onSettingsApplied = () => {}, { sho
           : state.lastSyncedAt ? "synced" : "pending";
       indicator.dataset.state = phase;
       const label = `Google sync: ${phase}${state.account?.email ? ` · ${state.account.email}` : ""}. ${status.textContent}`;
-      indicator.title = label;
       indicator.setAttribute("aria-label", label);
     }
   }
@@ -54,7 +53,6 @@ export function initializeGoogleSyncControls(onSettingsApplied = () => {}, { sho
       status.classList.add("error");
       if (indicator) {
         indicator.dataset.state = "error";
-        indicator.title = `Google sync: ${error.message}`;
         indicator.setAttribute("aria-label", indicator.title);
       }
     }

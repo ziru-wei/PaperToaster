@@ -331,7 +331,6 @@ export function createInkBar({ state, onAction, iconBase, done = true, selectToo
     button.type = "button";
     button.className = "pt-ink-colour";
     button.dataset.ink = name;
-    button.title = `${name[0].toUpperCase()}${name.slice(1)} pen`;
     button.setAttribute("aria-label", button.title);
     const dot = document.createElement("i");
     dot.style.background = color;
@@ -344,7 +343,6 @@ export function createInkBar({ state, onAction, iconBase, done = true, selectToo
     button.type = "button";
     button.className = `pt-ink-width ${name}`;
     button.dataset.width = name;
-    button.title = `${label} line`;
     button.setAttribute("aria-label", button.title);
     button.append(document.createElement("i"));
     button.addEventListener("click", () => { state.width = name; state.tool = "pen"; render(); });
@@ -353,7 +351,6 @@ export function createInkBar({ state, onAction, iconBase, done = true, selectToo
   const iconButton = (icon, label, run, data = {}) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.title = label;
     button.setAttribute("aria-label", label);
     Object.assign(button.dataset, data);
     const mask = document.createElement("span");

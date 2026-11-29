@@ -57,7 +57,6 @@ export function createPaperLabelControl({
   for (const name of selected) {
     button.append(createLabelPill(name, findOption(options, name), appearance));
   }
-  button.title = selected.length ? `${columnName}: ${selected.join(", ")}` : `Add ${columnName}`;
   button.setAttribute("aria-label", selected.length ? `Edit ${columnName}: ${selected.join(", ")}` : `Add ${columnName}`);
   button.addEventListener("click", (event) => {
     event.preventDefault();
@@ -101,7 +100,6 @@ export function createPaperCheckboxControl({ value = null, columnName = "Checkbo
   button.append(mark);
   const next = value === true ? false : value === false ? null : true;
   const stateText = { yes: "yes", no: "no", unset: "not set" }[state];
-  button.title = `${columnName}: ${stateText} · click for ${next === true ? "yes" : next === false ? "no" : "not set"}`;
   button.setAttribute("aria-label", `${columnName}: ${stateText}`);
   button.setAttribute("role", "checkbox");
   button.setAttribute("aria-checked", value === true ? "true" : value === false ? "false" : "mixed");
@@ -130,7 +128,6 @@ export function createPaperTextControl({ value = "", columnName = "Text", maxLen
     button.className = "paper-text-button";
     button.classList.toggle("empty", !current);
     button.textContent = current || `Add ${columnName}`;
-    button.title = current ? `${columnName}: ${current}` : `Add ${columnName}`;
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();

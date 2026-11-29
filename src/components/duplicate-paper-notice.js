@@ -46,7 +46,6 @@ export function createDuplicatePaperNotice({ onArchived, onDiagnostic } = {}) {
       await dismissLibraryPaperDuplicate(paper.documentKey, original.documentKey);
       hide();
     });
-    keep.title = "Stop warning about this pair";
 
     const archive = createButton("Archive this copy", async () => {
       await archiveLibraryRecords({ documentKeys: [paper.documentKey] });
@@ -64,7 +63,6 @@ export function createDuplicatePaperNotice({ onArchived, onDiagnostic } = {}) {
     const close = createButton("×", hide);
     close.classList.add("duplicate-paper-notice-close");
     close.setAttribute("aria-label", "Hide");
-    close.title = "Hide for now";
 
     const actions = document.createElement("div");
     actions.className = "duplicate-paper-notice-actions";

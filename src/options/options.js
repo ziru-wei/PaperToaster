@@ -493,7 +493,6 @@ function modelKey(model) {
 
 async function testAiProvider() {
   elements.testAiProvider.disabled = true;
-  elements.aiProviderStatus.title = "";
   setAiSectionStatus("provider", "Testing...");
   try {
     await aiSettingsSaveQueue.catch(() => {});
@@ -505,11 +504,9 @@ async function testAiProvider() {
       model: settings.model,
       reasoningEffort: settings.reasoningEffort
     });
-    elements.aiProviderStatus.title = "";
     setAiSectionStatus("provider", "✓ Connection ready");
   } catch (error) {
     const message = error.message || String(error);
-    elements.aiProviderStatus.title = message;
     setAiSectionStatus("provider", "Test failed", true);
     window.alert(message);
   } finally {

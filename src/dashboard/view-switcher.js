@@ -47,7 +47,6 @@ export function renderViewSwitch(container, { views, activeViewId, actions, onOp
     button.dataset.viewId = view.id;
     button.setAttribute("role", "tab");
     button.setAttribute("aria-selected", String(active));
-    button.title = view.temporary ? `${view.name} (not pinned)` : view.name;
     const label = document.createElement("span");
     label.className = "paper-view-switch-label";
     label.textContent = view.name;
@@ -70,7 +69,6 @@ export function renderViewSwitch(container, { views, activeViewId, actions, onOp
   const more = document.createElement("button");
   more.type = "button";
   more.className = "paper-view-switch-more";
-  more.title = "All views";
   more.setAttribute("aria-label", "All views");
   more.setAttribute("aria-haspopup", "dialog");
   more.append(createMaskIcon("paper-view-switch-more-icon"));
@@ -164,7 +162,6 @@ export function openViewsMenu({ anchor, getViews, getActiveViewId, actions, rena
     row.draggable = renamingId !== view.id;
 
     const grip = createMaskIcon("views-menu-grip");
-    grip.title = "Drag to reorder";
 
     let name;
     if (renamingId === view.id) {
@@ -199,7 +196,6 @@ export function openViewsMenu({ anchor, getViews, getActiveViewId, actions, rena
       name = document.createElement("button");
       name.type = "button";
       name.className = "views-menu-name";
-      name.title = view.name;
       const text = document.createElement("span");
       text.textContent = view.name;
       name.append(createViewIcon(view.type), text);
@@ -219,7 +215,6 @@ export function openViewsMenu({ anchor, getViews, getActiveViewId, actions, rena
     pin.classList.toggle("pinned", view.pinned);
     const pinBlocked = !view.pinned && pinnedCount >= MAX_PINNED_VIEWS;
     pin.disabled = pinBlocked;
-    pin.title = view.pinned ? "Unpin" : pinBlocked ? `Up to ${MAX_PINNED_VIEWS} pinned views; unpin one first` : "Pin to the top";
     pin.setAttribute("aria-label", pin.title);
     pin.setAttribute("aria-pressed", String(view.pinned));
     pin.append(createMaskIcon("views-menu-pin-icon"));
@@ -228,7 +223,6 @@ export function openViewsMenu({ anchor, getViews, getActiveViewId, actions, rena
     const more = document.createElement("button");
     more.type = "button";
     more.className = "views-menu-icon-button";
-    more.title = "More actions";
     more.setAttribute("aria-label", `More actions for ${view.name}`);
     more.append(createMaskIcon("views-menu-more-icon"));
     more.addEventListener("click", () => {
@@ -350,10 +344,9 @@ export function openViewActionsMenu({ anchor, viewId, getViews, actions, onRenam
     {
       label: view.pinned ? "Unpin" : "Pin to the top",
       disabled: pinBlocked,
-      title: pinBlocked ? `Up to ${MAX_PINNED_VIEWS} pinned views; unpin one first` : "",
       onSelect: () => actions.togglePin(view.id)
     },
-    { label: "Delete", disabled: views.length <= 1, title: views.length <= 1 ? "The last view cannot be deleted" : "", danger: true, onSelect: () => actions.remove(view.id) }
+    { label: "Delete", disabled: views.length <= 1, danger: true, onSelect: () => actions.remove(view.id) }
   ];
   const actionButtons = items.map((item) => {
     const button = document.createElement("button");
@@ -362,7 +355,6 @@ export function openViewActionsMenu({ anchor, viewId, getViews, actions, onRenam
     button.classList.toggle("danger", Boolean(item.danger));
     button.textContent = item.label;
     button.disabled = Boolean(item.disabled);
-    if (item.title) button.title = item.title;
     button.addEventListener("click", () => {
       popover.close();
       item.onSelect();

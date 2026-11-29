@@ -1462,8 +1462,7 @@ function createAssistantActionRow({ message, messageIndex, onToggleSaved, onDele
   const copyButton = createConversationActionButton({
     className: "conversation-copy-button",
     iconClassName: "conversation-copy-icon",
-    title: "Copy response",
-    tooltip: String(message.model || "Model unavailable")
+    title: "Copy response"
   });
   copyButton.addEventListener("click", async () => {
     try {
@@ -1520,14 +1519,11 @@ function isMessageSaved(message) {
   return Boolean(message?.isSaved);
 }
 
-function createConversationActionButton({ className, iconClassName, title, tooltip = "", pressed = null }) {
+function createConversationActionButton({ className, iconClassName, title, pressed = null }) {
   const button = document.createElement("button");
   button.className = `conversation-action-button ${className}`;
   button.type = "button";
   button.setAttribute("aria-label", title);
-  if (tooltip) {
-    button.title = tooltip;
-  }
   if (pressed !== null) {
     button.setAttribute("aria-pressed", String(pressed));
   }
