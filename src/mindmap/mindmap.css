@@ -1142,3 +1142,19 @@ section.kanban-column.drop-after {
   outline: 2px dashed var(--ring);
   outline-offset: 3px;
 }
+
+/* The paper's short note, inside the title card under the title. */
+.mindmap-card.mindmap-root .mindmap-root-note {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: 0.86em;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.86);
+  min-width: 60px;
+}
+
+.mindmap-card.mindmap-root .mindmap-root-note.inline-editing:empty::before {
+  content: attr(data-placeholder);
+  color: rgba(255, 255, 255, 0.5);
+}
