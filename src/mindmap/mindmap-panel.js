@@ -28,6 +28,7 @@ import {
   moveNode
 } from "./mindmap-model.js";
 import { layoutMindMap, layoutTwoSidedMindMap } from "./mindmap-layout.js";
+import { getLibraryPaperShortNote, setLibraryPaperShortNote } from "../storage/library-store.js";
 import { buildSectionCards } from "./section-map.js";
 import { getAreaHighlights, isAreaImageCurrent } from "../pdf/render-area.js";
 import {
@@ -85,6 +86,10 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     selectedLinkId: "",
     // The card whose title is being written.
     titleEditingId: "",
+    // The paper's short note (the same one the Library shows), drawn inside
+    // the title card under the title.
+    shortNote: "",
+    shortNoteEditing: false,
     // The card whose highlight's comment is being written.
     commentEditingId: "",
     // The area card being drawn on with the pen, and the pen's ink and tool.
@@ -250,6 +255,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     state.rootTitle = notes.map?.rootTitle || "";
     state.mapInk = normalizeStrokes(notes.map?.ink);
     state.columnNotes = notes.map?.columnNotes && typeof notes.map.columnNotes === "object" ? notes.map.columnNotes : {};
+    state.shortNote = state.inLibrary ? await getLibraryPaperShortNote(documentKey).catch(() => state.shortNote) : "";
+    if (documentKey !== state.documentKey) return;
     const areaIds = notes.annotations.filter((annotation) => annotation.kind === "area").map((annotation) => annotation.id);
     state.images = areaIds.length ? await getAnnotationImages(areaIds) : new Map();
     if (documentKey !== state.documentKey) return;
@@ -659,6 +666,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   // nothing moves. `caret` is a screen point (where it was double-clicked),
   // "end" or "all".
   function startEditing(nodeId, { caret = "end" } = {}) {
+    state.shortNoteEditing = false;
     state.titleEditingId = "";
     state.commentEditingId = "";
     state.editingId = nodeId;
@@ -732,7 +740,9 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   // Makes `element` editable where it stands: no field, no frame. Enter saves
   // (Shift+Enter breaks a line where that is allowed), Escape cancels, and
   // clicking elsewhere saves. What is typed survives a re-render.
-  function makeInlineEditable(element, { key, value, placeholder = "", multiline = true, onFinish }) {
+  // `shiftNewline`: Return finishes and Shift+Return starts a new line (as in
+  // the Library's short note), instead of Return starting one.
+  function makeInlineEditable(element, { key, value, placeholder = "", multiline = true, shiftNewline = false, onFinish }) {
     const draft = state.editDraft?.key === key ? state.editDraft.text : null;
     element.textContent = draft ?? value;
     element.classList.remove("placeholder", "folded", "has-list");
@@ -762,11 +772,11 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       // One-line fields finish on Return. In a card's text Return starts a
       // new line (continuing a "- " bullet), and ⌘/Ctrl+Return, Esc or a
       // click elsewhere finishes, keeping the text.
-      if (event.key === "Enter" && (!multiline || event.metaKey || event.ctrlKey)) {
+      if (event.key === "Enter" && (!multiline || event.metaKey || event.ctrlKey || (shiftNewline && !event.shiftKey))) {
         event.preventDefault();
         finish(true);
         canvas.focus({ preventScroll: true });
-      } else if (event.key === "Enter" && multiline && !event.shiftKey) {
+      } else if (event.key === "Enter" && multiline && (shiftNewline ? event.shiftKey : !event.shiftKey)) {
         const line = currentLine(element);
         if (/^\s*[-*•]\s/.test(line)) {
           event.preventDefault();
@@ -1381,6 +1391,64 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   }
 
   function createRootContent() {
+    const wrap = document.createDocumentFragment();
+    wrap.append(createRootTitle());
+    const note = createRootNote();
+    if (note) wrap.append(note);
+    return wrap;
+  }
+
+  // The paper's short note under the title, edited in place (double-click it,
+  // or "Add short note" in the title's right-click menu).
+  function createRootNote() {
+    if (!state.inLibrary) return null;
+    const editing = state.shortNoteEditing;
+    const note = state.shortNote;
+    if (!note && !editing) return null;
+    const body = el("div", "mindmap-card-text mindmap-root-note");
+    body.dataset.rootNote = "true";
+    if (editing) {
+      makeInlineEditable(body, {
+        key: "root-note",
+        value: note,
+        placeholder: "Short note…",
+        shiftNewline: true,
+        onFinish: (save, value) => finishShortNote(value, save)
+      });
+    } else {
+      renderNoteText(body, note);
+    }
+    return body;
+  }
+
+  function startShortNoteEditing(caret = "end") {
+    state.editingId = null;
+    state.titleEditingId = "";
+    state.commentEditingId = "";
+    state.shortNoteEditing = true;
+    state.editCaret = caret;
+    render();
+  }
+
+  async function finishShortNote(value, save) {
+    if (!state.shortNoteEditing) return;
+    state.shortNoteEditing = false;
+    const text = String(value || "").replace(/\r/g, "").split("\n").map((line) => line.replace(/[ \t]+$/, "")).join("\n").replace(/^\n+|\n+$/g, "");
+    if (save && text !== state.shortNote && state.documentKey) {
+      const documentKey = state.documentKey;
+      state.shortNote = text;
+      render();
+      try {
+        const saved = await setLibraryPaperShortNote(documentKey, text, { title: state.title });
+        if (documentKey === state.documentKey) state.shortNote = saved;
+      } catch (error) {
+        onError?.(error);
+      }
+    }
+    render();
+  }
+
+  function createRootTitle() {
     const text = el("div", "mindmap-card-text");
     const title = state.rootTitle || state.title;
     text.textContent = title || "Untitled paper";
@@ -2216,7 +2284,23 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       styles.append(option);
     }
     const menuHead = colorChoices.length ? [swatches, styles] : [styles];
-    const elements = [...menuHead, el("div", "mindmap-context-separator")];
+    openContextMenu([...menuHead, el("div", "mindmap-context-separator")], groups, clientX, clientY);
+  }
+
+  // The title's menu: its short note and its text.
+  function showRootContextMenu(clientX, clientY) {
+    selectOnly(ROOT_ID);
+    const groups = [[
+      state.inLibrary
+        ? { icon: "message-square-text", label: state.shortNote ? "Edit short note" : "Add short note", run: () => startShortNoteEditing() }
+        : null,
+      { icon: "heading", label: "Edit title", run: () => startEditing(ROOT_ID) }
+    ].filter(Boolean)];
+    openContextMenu([], groups, clientX, clientY);
+  }
+
+  function openContextMenu(head, groups, clientX, clientY) {
+    const elements = [...head];
     groups.forEach((group, index) => {
       if (index) elements.push(el("div", "mindmap-context-separator"));
       for (const item of group) {
@@ -2247,6 +2331,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   }
 
   function startTitleEditing(nodeId, caret = "end") {
+    state.shortNoteEditing = false;
     state.editingId = null;
     state.commentEditingId = "";
     state.titleEditingId = nodeId;
@@ -2256,9 +2341,10 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   canvas.addEventListener("contextmenu", (event) => {
     const element = getNodeElement(event.target);
-    if (!element || element.dataset.nodeId === ROOT_ID) return;
+    if (!element) return;
     event.preventDefault();
-    showContextMenu(element.dataset.nodeId, event.clientX, event.clientY);
+    if (element.dataset.nodeId === ROOT_ID) showRootContextMenu(event.clientX, event.clientY);
+    else showContextMenu(element.dataset.nodeId, event.clientX, event.clientY);
   });
   document.addEventListener("pointerdown", (event) => {
     if (!contextMenu.contains(event.target)) hideContextMenu();
@@ -2539,7 +2625,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       // The title is edited where it is double-clicked. A card made from a
       // highlight or underline goes to its place in the PDF; a typed card's
       // text is edited in place.
-      if (event.target.closest(".mindmap-card-header") && nodeId !== ROOT_ID) startTitleEditing(nodeId, caret);
+      if (nodeId === ROOT_ID && event.target.closest("[data-root-note]")) startShortNoteEditing(caret);
+      else if (event.target.closest(".mindmap-card-header") && nodeId !== ROOT_ID) startTitleEditing(nodeId, caret);
       else if (node?.annotationId) jumpTo(nodeId);
       else startEditing(nodeId, { caret });
     });
@@ -2737,6 +2824,10 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         spacePanned = false;
         root.classList.add("space-pan");
       }
+    } else if (event.key === "p" || event.key === "P") {
+      // P takes out the pen kit (Esc puts it away).
+      event.preventDefault();
+      if (!event.repeat) startCanvasPen();
     } else if (event.key === "F2") {
       event.preventDefault();
       startEditing(state.primary);
@@ -2762,11 +2853,23 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   // map and no text is being typed.
   let lastPressInMap = false;
   document.addEventListener("pointerdown", (event) => {
-    lastPressInMap = canvas.contains(event.target);
+    lastPressInMap = root.contains(event.target);
   }, true);
   document.addEventListener("keydown", (event) => {
     const modifier = event.metaKey || event.ctrlKey;
     const formatKey = modifier && ((event.altKey && event.code === "KeyC") || (event.code === "KeyV" && copiedFormat));
+    const typing = event.target?.closest?.("textarea, input, select, [contenteditable]:not([contenteditable='false'])");
+    // Esc puts the pen kit away wherever the focus is (say, on its own bar).
+    if (event.key === "Escape" && canvasPen && !typing && event.target !== canvas) {
+      stopCanvasPen();
+      return;
+    }
+    const penKey = (event.key === "p" || event.key === "P") && !modifier && !event.altKey;
+    if (penKey && !event.defaultPrevented && !typing && event.target !== canvas && state.visible && state.view === "map" && lastPressInMap) {
+      event.preventDefault();
+      if (!event.repeat) startCanvasPen();
+      return;
+    }
     if (event.key !== "Backspace" && event.key !== "Delete" && !formatKey) return;
     if (event.defaultPrevented || event.target === canvas || event.isComposing) return;
     if (!state.visible || state.view !== "map" || !lastPressInMap) return;
@@ -2775,6 +2878,19 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     if (!state.selectedLinkId && !state.selectedStrokes.size && ![...state.selected].some((id) => id !== ROOT_ID)) return;
     handleKeydown(event);
   });
+
+  // The short note can be changed in the Library (another tab): coming back
+  // to this page picks the new one up.
+  const refreshShortNote = async () => {
+    if (!state.documentKey || !state.inLibrary || state.shortNoteEditing || document.hidden) return;
+    const documentKey = state.documentKey;
+    const note = await getLibraryPaperShortNote(documentKey).catch(() => state.shortNote);
+    if (documentKey !== state.documentKey || state.shortNoteEditing || note === state.shortNote) return;
+    state.shortNote = note;
+    if (state.view === "map") render();
+  };
+  window.addEventListener("focus", () => void refreshShortNote());
+  document.addEventListener("visibilitychange", () => void refreshShortNote());
 
   // Cmd/Ctrl+Z works anywhere in the panel, not only on the focused canvas.
   root.addEventListener("keydown", (event) => {
@@ -2852,6 +2968,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         state.selected = new Set();
         state.primary = ROOT_ID;
         state.editingId = null;
+        state.shortNoteEditing = false;
+        state.shortNote = "";
         state.undo = [];
         state.redo = [];
         state.centered = false;
