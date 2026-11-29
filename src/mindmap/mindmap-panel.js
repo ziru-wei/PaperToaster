@@ -1009,12 +1009,46 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     return [...state.mapInk].reverse().find((stroke) => strokeHit(stroke, local, 5 / state.zoom)) || null;
   }
 
-  // Strokes whose drawn shape touches a screen rectangle.
+  // Strokes whose line itself passes through a screen rectangle (a box
+  // around a stroke's empty middle, or over its bounds only, doesn't count).
   function strokesInRect(box) {
-    return strokeShapes(new Set(state.mapInk.map((stroke) => stroke.id))).filter((shape) => {
-      const rect = shape.getBoundingClientRect();
-      return rect.right >= box.left && rect.left <= box.right && rect.bottom >= box.top && rect.top <= box.bottom;
-    }).map((shape) => shape.dataset.id);
+    const toScreen = strokeToScreen();
+    const pad = 2;
+    const left = box.left - pad;
+    const right = box.right + pad;
+    const top = box.top - pad;
+    const bottom = box.bottom + pad;
+    const inside = ([x, y]) => x >= left && x <= right && y >= top && y <= bottom;
+    // Liang-Barsky: does the segment a-b cross the rectangle?
+    const crosses = ([ax, ay], [bx, by]) => {
+      let t0 = 0;
+      let t1 = 1;
+      const dx = bx - ax;
+      const dy = by - ay;
+      for (const [p, q] of [[-dx, ax - left], [dx, right - ax], [-dy, ay - top], [dy, bottom - ay]]) {
+        if (p === 0) {
+          if (q < 0) return false;
+        } else {
+          const t = q / p;
+          if (p < 0) t0 = Math.max(t0, t);
+          else t1 = Math.min(t1, t);
+          if (t0 > t1) return false;
+        }
+      }
+      return true;
+    };
+    return state.mapInk.filter((stroke) => {
+      const points = decodePoints(stroke.pts).map(toScreen);
+      if (points.length === 1) return inside(points[0]);
+      return points.some((point, index) => inside(point) || (index > 0 && crosses(points[index - 1], point)));
+    }).map((stroke) => stroke.id);
+  }
+
+  // Maps a stroke point (relative to the stroke origin) to screen pixels.
+  function strokeToScreen() {
+    const bounds = canvas.getBoundingClientRect();
+    const origin = strokeOrigin();
+    return ([px, py]) => [bounds.left + state.pan.x + (origin.x + px) * state.zoom, bounds.top + state.pan.y + (origin.y + py) * state.zoom];
   }
 
   // Strokes mostly inside a lasso (a polygon of screen points).
@@ -1029,9 +1063,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       }
       return hit;
     };
-    const bounds = canvas.getBoundingClientRect();
-    const origin = strokeOrigin();
-    const toScreen = ([px, py]) => [bounds.left + state.pan.x + (origin.x + px) * state.zoom, bounds.top + state.pan.y + (origin.y + py) * state.zoom];
+    const toScreen = strokeToScreen();
     return state.mapInk.filter((stroke) => {
       const points = decodePoints(stroke.pts);
       return points.length && points.filter((point) => inside(toScreen(point))).length * 2 > points.length;
@@ -1853,10 +1885,15 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   // and only move up and down, by themselves: the drop just sets how far
   // they moved, and no other card moves. With Option/Alt held, a drop on a
   // card of their own column reorders them instead; a single first-level card
-  // can cross to the other side of the title.
-  function getDragTarget(clientX, clientY, dragIds, allFloating, reorder = false) {
+  // can cross to the other side of the title. With Shift held, a drop onto a
+  // card puts them under it (or beside it, near its top or bottom edge).
+  function getDragTarget(clientX, clientY, dragIds, allFloating, reorder = false, reparent = false) {
     if (allFloating) return getDropTarget(clientX, clientY, dragIds);
     const blank = () => ({ zone: "canvas", element: null, ...toMapPoint(clientX, clientY) });
+    if (reparent) {
+      const onto = getDropTarget(clientX, clientY, dragIds);
+      if (onto && onto.zone !== "canvas") return onto;
+    }
     const anyFloating = dragIds.some((id) => isFloating(state.nodes.find((node) => node.id === id)));
     if (anyFloating) return blank();
     return getSideDrop(clientX, clientY, dragIds) || (reorder && getSiblingDrop(clientX, clientY, dragIds)) || blank();
@@ -2326,7 +2363,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
           movingElements.forEach((card) => card.classList.add("moving"));
           root.classList.add("dragging");
         }
-        lastPointer = { x: moveEvent.clientX, y: moveEvent.clientY, alt: moveEvent.altKey };
+        lastPointer = { x: moveEvent.clientX, y: moveEvent.clientY, alt: moveEvent.altKey, shift: moveEvent.shiftKey };
         followPointer();
         // Near the canvas edge the map scrolls, so there is always room to drop.
         const bounds = canvas.getBoundingClientRect();
@@ -2346,15 +2383,22 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         if (!lastPointer) return;
         const dx = lastPointer.x - start.x - panShift.x;
         const dy = lastPointer.y - start.y - panShift.y;
-        const offsetOf = (id) => ({ x: freeIds.has(id) ? dx / state.zoom : 0, y: dy / state.zoom });
+        // With Shift (moving a card to a new parent) tree cards follow sideways too.
+        const offsetOf = (id) => ({ x: freeIds.has(id) || lastPointer.shift ? dx / state.zoom : 0, y: dy / state.zoom });
         movingElements.forEach((card) => {
           const offset = offsetOf(card.dataset.nodeId);
           card.style.transform = `translate(${offset.x}px, ${offset.y}px)`;
         });
         redrawLinksForMove(movingIds, offsetOf);
         showStrokeShift(state.selectedStrokes, dx / state.zoom, dy / state.zoom);
-        target = getDragTarget(lastPointer.x, lastPointer.y, dragIds, allFloating, lastPointer.alt);
+        target = getDragTarget(lastPointer.x, lastPointer.y, dragIds, allFloating, lastPointer.alt, lastPointer.shift);
         showDropMark(target);
+        // The dragged cards show they are about to join the card under them.
+        const joining = target?.zone === "child" && target.element;
+        movingElements.forEach((card) => {
+          card.classList.toggle("joining", Boolean(joining));
+          if (joining) card.style.setProperty("--join-ring", getComputedStyle(target.element).getPropertyValue("--ring").trim());
+        });
       };
       const stepAutoPan = () => {
         autoPanFrame = 0;
@@ -2378,7 +2422,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
           const settle = () => {
             movingElements.forEach((card) => {
               card.style.transform = "";
-              card.classList.remove("moving");
+              card.classList.remove("moving", "joining");
             });
             redrawLinksForMove(movingIds, () => ({ x: 0, y: 0 }));
             showStrokeShift(state.selectedStrokes, 0, 0);
