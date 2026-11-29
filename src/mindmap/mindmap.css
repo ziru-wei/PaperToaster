@@ -836,33 +836,13 @@ section.kanban-column.drop-after {
 }
 
 /* ---- Map the sections (top right of the map) ---- */
-.mindmap-panel .mindmap-sections-button {
-  position: absolute;
-  top: 5px;
-  right: 8px;
-  z-index: 4;
-  display: inline-flex;
-  width: 22px;
-  height: 22px;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(82, 82, 82, 0.1);
-  border-radius: 999px;
-  padding: 0;
-  color: #6f6f6f;
-  background: rgba(248, 248, 248, 0.86);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
-  backdrop-filter: blur(10px);
-  cursor: pointer;
-}
-
 .mindmap-panel .mindmap-sections-button[hidden] {
   display: none;
 }
 
 .mindmap-panel .mindmap-sections-button::before {
-  width: 12px;
-  height: 12px;
+  width: 20px;
+  height: 20px;
   background: currentColor;
   content: "";
   mask: url("../assets/icons/heading.svg") center / contain no-repeat;
@@ -871,7 +851,7 @@ section.kanban-column.drop-after {
 
 .mindmap-panel .mindmap-sections-button:hover {
   color: #262626;
-  background: #fff;
+  transform: translateY(-1px);
 }
 
 .mindmap-panel .mindmap-sections-button.busy {
@@ -881,8 +861,8 @@ section.kanban-column.drop-after {
 
 .mindmap-panel .mindmap-sections-notice {
   position: absolute;
-  top: 32px;
-  right: 8px;
+  bottom: 64px;
+  left: 14px;
   z-index: 5;
   max-width: min(320px, calc(100% - 16px));
   border: 1px solid rgba(82, 82, 82, 0.1);
@@ -1013,54 +993,80 @@ section.kanban-column.drop-after {
   height: 40000px;
 }
 
-.mindmap-panel .mindmap-pen-button {
-  position: absolute;
-  top: 5px;
-  right: 36px;
-  z-index: 4;
-  display: inline-flex;
-  width: 22px;
-  height: 22px;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(82, 82, 82, 0.1);
-  border-radius: 999px;
-  padding: 0;
-  color: #6f6f6f;
-  background: rgba(248, 248, 248, 0.86);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
-  backdrop-filter: blur(10px);
-  cursor: pointer;
-}
-
 .mindmap-panel .mindmap-pen-button[hidden] {
   display: none;
 }
 
 .mindmap-panel .mindmap-pen-button::before {
-  width: 12px;
-  height: 12px;
+  width: 20px;
+  height: 20px;
   background: currentColor;
   content: "";
   mask: url("../assets/icons/pen-line.svg") center / contain no-repeat;
   -webkit-mask: url("../assets/icons/pen-line.svg") center / contain no-repeat;
 }
 
-.mindmap-panel .mindmap-pen-button:hover,
-.mindmap-panel .mindmap-pen-button[aria-pressed="true"] {
+.mindmap-panel .mindmap-pen-button:hover {
   color: #262626;
-  background: #fff;
+  transform: translateY(-1px);
 }
 
 .mindmap-panel .mindmap-pen-button[aria-pressed="true"] {
-  border-color: rgba(47, 111, 176, 0.5);
   color: #2f6fb0;
+  background: var(--shared-glass-button-surface-pressed);
+  box-shadow: var(--shared-glass-button-shadow-pressed);
 }
 
 /* The pen's tools sit at the top of the map while it is on. */
 .mindmap-panel .pt-ink-bar.mindmap-canvas-ink-bar {
   position: absolute;
-  top: 34px;
-  right: 8px;
+  bottom: 64px;
+  left: 14px;
   z-index: 12;
+}
+
+/* The map's buttons: a row at the canvas's bottom left, the same round glass
+   buttons as the chat's bot button. */
+.mindmap-panel .mindmap-canvas-tools {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  z-index: 6;
+  display: flex;
+  gap: 8px;
+}
+
+.mindmap-panel .mindmap-sections-button,
+.mindmap-panel .mindmap-pen-button {
+  display: inline-flex;
+  width: 42px;
+  height: 42px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 0;
+  color: #3f3f3f;
+  cursor: pointer;
+}
+
+/* A selected pen stroke on the map. */
+.mindmap-ink-layer g[data-id].selected {
+  filter: drop-shadow(0 0 1.5px #2f6fb0) drop-shadow(0 0 1.5px #2f6fb0);
+}
+
+/* The lasso being drawn with the pen kit's lasso tool. */
+.mindmap-lasso {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.mindmap-lasso polygon {
+  fill: rgba(47, 111, 176, 0.08);
+  stroke: rgba(47, 111, 176, 0.8);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
 }

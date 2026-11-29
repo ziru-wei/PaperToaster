@@ -245,6 +245,8 @@ export function attachInkWriting(svg, { getStrokes, onChange, getTool = () => "p
 
   function onDown(event) {
     if (drawing || (event.pointerType === "mouse" && event.button !== 0 && event.button !== 5)) return;
+    // A selection tool (box or lasso, where offered) is handled by the page.
+    if (String(getTool()).startsWith("select") && !erasing(event)) return;
     const point = toLocal(event);
     if (!point) return;
     event.preventDefault();
@@ -310,9 +312,11 @@ export function attachInkWriting(svg, { getStrokes, onChange, getTool = () => "p
   };
 }
 
-// The ink tools: three inks, two widths, the eraser, undo and (when `done`)
-// Done. `state` is { ink, width, tool }; `onAction("undo" | "done")`.
-export function createInkBar({ state, onAction, iconBase, done = true, className = "pt-ink-bar" }) {
+// The ink tools: three inks, two widths, the eraser, (with `selectTools`)
+// box and lasso selection, undo and (when `done`) Done. `state` is
+// { ink, width, tool }; tool is "pen", "eraser", "select-box" or
+// "select-lasso"; `onAction("undo" | "done")`.
+export function createInkBar({ state, onAction, iconBase, done = true, selectTools = false, className = "pt-ink-bar" }) {
   const bar = document.createElement("div");
   bar.className = className;
   bar.setAttribute("role", "toolbar");
@@ -320,7 +324,7 @@ export function createInkBar({ state, onAction, iconBase, done = true, className
   const render = () => {
     for (const button of bar.querySelectorAll("[data-ink]")) button.setAttribute("aria-pressed", String(state.tool === "pen" && button.dataset.ink === state.ink));
     for (const button of bar.querySelectorAll("[data-width]")) button.setAttribute("aria-pressed", String(button.dataset.width === state.width));
-    bar.querySelector("[data-tool=eraser]").setAttribute("aria-pressed", String(state.tool === "eraser"));
+    for (const button of bar.querySelectorAll("[data-tool]")) button.setAttribute("aria-pressed", String(state.tool === button.dataset.tool));
   };
   for (const [name, color] of Object.entries(INKS)) {
     const button = document.createElement("button");
@@ -359,10 +363,15 @@ export function createInkBar({ state, onAction, iconBase, done = true, className
     button.addEventListener("click", run);
     return button;
   };
-  bar.append(
-    iconButton("eraser", "Eraser", () => { state.tool = state.tool === "eraser" ? "pen" : "eraser"; render(); }, { tool: "eraser" }),
-    iconButton("rotate-ccw-clock", "Undo", () => onAction("undo"))
-  );
+  const toggleTool = (tool) => () => { state.tool = state.tool === tool ? "pen" : tool; render(); };
+  bar.append(iconButton("eraser", "Eraser", toggleTool("eraser"), { tool: "eraser" }));
+  if (selectTools) {
+    bar.append(
+      iconButton("square-dashed", "Select strokes with a box", toggleTool("select-box"), { tool: "select-box" }),
+      iconButton("lasso", "Select strokes with a lasso", toggleTool("select-lasso"), { tool: "select-lasso" })
+    );
+  }
+  bar.append(iconButton("rotate-ccw-clock", "Undo", () => onAction("undo")));
   if (done) {
     bar.append(Object.assign(document.createElement("button"), { type: "button", className: "pt-ink-done", textContent: "Done", onclick: () => onAction("done") }));
   }

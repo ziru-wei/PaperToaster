@@ -9,7 +9,7 @@
 
 import { MessageType } from "../shared/messages.js";
 import { TO_READ_PUSHED_KEY } from "../sync/to-read-export.js";
-import { attachInkWriting, createInkBar, createInkSurface, normalizeStrokes, paintStrokes } from "../ink/ink.js";
+import { attachInkWriting, createInkBar, createInkSurface, decodePoints, encodePoints, normalizeStrokes, paintStrokes, strokeHit } from "../ink/ink.js";
 import {
   ANNOTATION_DRAG_TYPE,
   MIND_MAP_SELECTION_KEY,
@@ -89,8 +89,10 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     // The area card being drawn on with the pen, and the pen's ink and tool.
     inkNodeId: "",
     ink: { ink: "black", width: "thin", tool: "pen" },
-    // Strokes drawn on the map canvas (kept with the paper's map).
+    // Strokes drawn on the map canvas (kept with the paper's map), and the
+    // ones selected.
     mapInk: [],
+    selectedStrokes: new Set(),
     // Inline editing: what is typed so far, and where the caret goes first.
     editDraft: null,
     editCaret: "end",
@@ -145,25 +147,29 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   kanbanOptionsMenu.hidden = true;
   kanbanOptionsMenu.setAttribute("role", "menu");
   // Map the sections: puts the paper's main sections and subsections in the map.
-  const sectionsButton = el("button", "mindmap-sections-button");
+  const sectionsButton = el("button", "mindmap-sections-button glass-button");
   sectionsButton.type = "button";
   sectionsButton.title = "Map the sections (after Related Work, before Discussion)";
   sectionsButton.setAttribute("aria-label", "Map the sections");
   sectionsButton.addEventListener("click", () => mapSections());
   // The pen: draws on the map canvas, like the Reader's pen on a page.
-  const penButton = el("button", "mindmap-pen-button");
+  const penButton = el("button", "mindmap-pen-button glass-button");
   penButton.type = "button";
   penButton.title = "Draw on the map";
   penButton.setAttribute("aria-label", "Draw on the map");
   penButton.setAttribute("aria-pressed", "false");
   penButton.addEventListener("click", () => (canvasPen ? stopCanvasPen() : startCanvasPen()));
+  // The map's own buttons, in a row at the canvas's bottom left (styled
+  // like the chat's bot button at the bottom right).
+  const canvasTools = el("div", "mindmap-canvas-tools");
+  canvasTools.append(sectionsButton, penButton);
   const sectionsNotice = el("div", "mindmap-sections-notice");
   sectionsNotice.hidden = true;
   sectionsNotice.setAttribute("role", "status");
   const empty = el("div", "mindmap-empty");
   const dropMark = el("div", "mindmap-drop-mark");
   dropMark.hidden = true;
-  root.append(canvas, kanban, viewSwitch, kanbanOptionsButton, kanbanOptionsMenu, sectionsButton, penButton, sectionsNotice, empty, dropMark);
+  root.append(canvas, kanban, viewSwitch, kanbanOptionsButton, kanbanOptionsMenu, canvasTools, sectionsNotice, empty, dropMark);
 
   function renderKanbanOptions() {
     const options = [
@@ -220,6 +226,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   // ------------------------------------------------------------ data
 
   const snapshot = () => ({
+    // The pen strokes on the map are undone with the cards.
+    mapInk: state.mapInk.map((stroke) => ({ ...stroke })),
     nodes: state.nodes.map((node) => ({ ...node })),
     annotations: [...state.annotations.values()].map((annotation) => ({ ...annotation, rects: annotation.rects.map((rect) => ({ ...rect })) }))
   });
@@ -257,12 +265,17 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   // Every change goes through here: it can be undone, the paper's PDF is kept
   // (or let go) with the map, and the Reader redraws its highlights.
-  async function commit(changes, { select = null } = {}) {
+  // `ink`: the map's new pen strokes, saved in the same undo step.
+  async function commit(changes, { select = null, ink = null } = {}) {
     if (!state.documentKey) return;
     pushHistory(snapshot());
     try {
-      await writeReaderNotes(changes);
-      await afterWrite();
+      if (ink) await writeMapInk(ink);
+      const hasNoteChanges = Object.values(changes || {}).some((list) => list?.length);
+      if (hasNoteChanges) {
+        await writeReaderNotes(changes);
+        await afterWrite();
+      }
     } catch (error) {
       onError?.(error);
     }
@@ -281,6 +294,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     const entry = from.pop();
     if (!entry) return;
     to.push(snapshot());
+    if (entry.mapInk && JSON.stringify(entry.mapInk) !== JSON.stringify(state.mapInk)) await writeMapInk(entry.mapInk);
     await restoreReaderNotes(state.documentKey, entry);
     await afterWrite();
     await load({ keepHistory: false });
@@ -303,6 +317,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   function selectOnly(nodeId, { render: shouldRender = true } = {}) {
     state.primary = nodeId || ROOT_ID;
     state.selected = new Set(nodeId ? [nodeId] : []);
+    state.selectedStrokes = new Set();
     persistSelection();
     if (shouldRender) renderSelection();
   }
@@ -319,10 +334,11 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   function renderSelection() {
     root.querySelectorAll("[data-node-id]").forEach((element) => {
       const id = element.dataset.nodeId;
-      const selected = id === ROOT_ID ? state.primary === ROOT_ID && !state.selected.size : state.selected.has(id);
+      const selected = id === ROOT_ID ? state.primary === ROOT_ID && !state.selected.size && !state.selectedStrokes.size : state.selected.has(id);
       element.classList.toggle("selected", selected);
       element.classList.toggle("primary", id === state.primary);
     });
+    renderStrokeSelection();
   }
 
   // The cards to act on: the selection, without cards already inside another selected card.
@@ -451,6 +467,17 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     await commit({ deleteNodeIds: deletion.nodeIds }, { select: next });
   }
 
+  // Backspace with pen strokes selected: the strokes go, and the cards
+  // selected with them (one undo step).
+  async function deleteSelectedWithStrokes() {
+    const strokeIds = new Set(state.selectedStrokes);
+    const ink = state.mapInk.filter((stroke) => !strokeIds.has(stroke.id));
+    const ids = getActionIds();
+    const deletion = ids.length ? collectDeletion(state.nodes, ids) : { nodeIds: [] };
+    state.selectedStrokes = new Set();
+    await commit({ deleteNodeIds: deletion.nodeIds }, { ink, select: ids.length ? ROOT_ID : null });
+  }
+
   async function updateNode(nodeId, changes) {
     const node = state.nodes.find((item) => item.id === nodeId);
     if (node) await commit({ putNodes: [{ ...node, ...changes, updatedAt: Date.now() }] });
@@ -505,7 +532,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   // Ends a drag over blank canvas: floating cards (with their own little
   // trees) move by (dx, dy); each selected card in the paper's tree keeps the
   // height it was dragged to, alone (its x stays in its level's column).
-  async function moveDraggedCards(nodeIds, dx, dy) {
+  // `strokeIds`: selected pen strokes, moved by (dx, dy) in the same undo step.
+  async function moveDraggedCards(nodeIds, dx, dy, { strokeIds = new Set() } = {}) {
     const now = Date.now();
     const byId = new Map(state.nodes.map((node) => [node.id, node]));
     const putNodes = [];
@@ -523,7 +551,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const offset = Math.round((Number(node.dy) || 0) + dy);
       if (offset !== (Number(node.dy) || 0)) putNodes.push({ ...node, dy: offset, updatedAt: now });
     }
-    if (putNodes.length) await commit({ putNodes });
+    const ink = strokeIds.size ? movedStrokes(strokeIds, dx, dy) : null;
+    if (putNodes.length || ink) await commit({ putNodes }, { ink });
     else render();
   }
 
@@ -782,41 +811,226 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     const rootBox = state.layout?.boxes.get(ROOT_ID);
     mapInkLayer.inkGroup.setAttribute("transform", rootBox ? `translate(${rootBox.x} ${rootBox.y})` : "");
     paintStrokes(mapInkLayer.inkGroup, state.mapInk);
+    renderStrokeSelection();
   }
 
-  async function saveMapInk(strokes) {
+  async function writeMapInk(strokes) {
     state.mapInk = normalizeStrokes(strokes);
+    const ids = new Set(state.mapInk.map((stroke) => stroke.id));
+    state.selectedStrokes = new Set([...state.selectedStrokes].filter((id) => ids.has(id)));
     paintMapInk();
-    if (!state.documentKey) return;
-    try {
-      await saveMindMap(state.documentKey, { ink: state.mapInk });
-    } catch (error) {
-      onError?.(error);
+    if (state.documentKey) await saveMindMap(state.documentKey, { ink: state.mapInk });
+  }
+
+  // A change to the map's strokes (drawn, moved, erased, deleted): one undo step.
+  async function saveMapInk(strokes) {
+    await commit({}, { ink: strokes });
+  }
+
+  // ---- Strokes as things on the map: selected, dragged, deleted.
+  function strokeOrigin() {
+    const rootBox = state.layout?.boxes.get(ROOT_ID);
+    return { x: rootBox?.x || 0, y: rootBox?.y || 0 };
+  }
+
+  function strokeShapes(ids) {
+    return [...mapInkLayer.inkGroup.children].filter((shape) => ids.has(shape.dataset.id));
+  }
+
+  function renderStrokeSelection() {
+    for (const shape of mapInkLayer.inkGroup.children) shape.classList.toggle("selected", state.selectedStrokes.has(shape.dataset.id));
+  }
+
+  // The stroke under a screen point, if any (the top one).
+  function hitStroke(clientX, clientY) {
+    const point = toMapPoint(clientX, clientY);
+    const origin = strokeOrigin();
+    const local = [point.x - origin.x, point.y - origin.y];
+    return [...state.mapInk].reverse().find((stroke) => strokeHit(stroke, local, 5 / state.zoom)) || null;
+  }
+
+  // Strokes whose drawn shape touches a screen rectangle.
+  function strokesInRect(box) {
+    return strokeShapes(new Set(state.mapInk.map((stroke) => stroke.id))).filter((shape) => {
+      const rect = shape.getBoundingClientRect();
+      return rect.right >= box.left && rect.left <= box.right && rect.bottom >= box.top && rect.top <= box.bottom;
+    }).map((shape) => shape.dataset.id);
+  }
+
+  // Strokes mostly inside a lasso (a polygon of screen points).
+  function strokesInLasso(polygon) {
+    if (polygon.length < 3) return [];
+    const inside = ([x, y]) => {
+      let hit = false;
+      for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+        const [xi, yi] = polygon[i];
+        const [xj, yj] = polygon[j];
+        if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+      }
+      return hit;
+    };
+    const bounds = canvas.getBoundingClientRect();
+    const origin = strokeOrigin();
+    const toScreen = ([px, py]) => [bounds.left + state.pan.x + (origin.x + px) * state.zoom, bounds.top + state.pan.y + (origin.y + py) * state.zoom];
+    return state.mapInk.filter((stroke) => {
+      const points = decodePoints(stroke.pts);
+      return points.length && points.filter((point) => inside(toScreen(point))).length * 2 > points.length;
+    }).map((stroke) => stroke.id);
+  }
+
+  // The strokes with `ids` moved by (dx, dy) map pixels.
+  function movedStrokes(ids, dx, dy) {
+    return state.mapInk.map((stroke) => (ids.has(stroke.id)
+      ? { ...stroke, pts: encodePoints(decodePoints(stroke.pts).map(([x, y, p]) => [x + dx, y + dy, p])) }
+      : stroke));
+  }
+
+  function showStrokeShift(ids, dx, dy) {
+    for (const shape of strokeShapes(ids)) {
+      if (dx || dy) shape.setAttribute("transform", `translate(${dx} ${dy})`);
+      else shape.removeAttribute("transform");
     }
   }
+
+  function selectStrokes(ids, { additive = false } = {}) {
+    if (!additive) {
+      state.selected = new Set();
+      state.primary = ROOT_ID;
+    }
+    state.selectedStrokes = new Set([...(additive ? state.selectedStrokes : []), ...ids]);
+    renderSelection();
+  }
+
+  // Drags the selected strokes (and, from the canvas, the selected cards with
+  // them: floating cards freely, cards in the tree up and down).
+  function startStrokeDrag(event, { withCards = true } = {}) {
+    const start = { x: event.clientX, y: event.clientY };
+    const strokeIds = new Set(state.selectedStrokes);
+    const cardIds = withCards ? [...state.selected] : [];
+    const free = new Set(collectDeletion(state.nodes, cardIds.filter((id) => isFloating(state.nodes.find((node) => node.id === id)))).nodeIds);
+    const cardMoving = new Set([...free, ...cardIds.filter((id) => !free.has(id))]);
+    const cardElements = [...cards.querySelectorAll(".mindmap-card")].filter((card) => cardMoving.has(card.dataset.nodeId));
+    let dragging = false;
+    let shift = { x: 0, y: 0 };
+    const move = (moveEvent) => {
+      const dx = moveEvent.clientX - start.x;
+      const dy = moveEvent.clientY - start.y;
+      if (!dragging && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+      if (!dragging) {
+        dragging = true;
+        root.classList.add("dragging");
+        cardElements.forEach((card) => card.classList.add("moving"));
+      }
+      shift = { x: dx / state.zoom, y: dy / state.zoom };
+      showStrokeShift(strokeIds, shift.x, shift.y);
+      const offsetOf = (id) => ({ x: free.has(id) ? shift.x : 0, y: shift.y });
+      cardElements.forEach((card) => {
+        const offset = offsetOf(card.dataset.nodeId);
+        card.style.transform = `translate(${offset.x}px, ${offset.y}px)`;
+      });
+      redrawLinksForMove(cardMoving, offsetOf);
+    };
+    const up = (upEvent) => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      root.classList.remove("dragging");
+      if (!dragging) return;
+      if (upEvent.type === "pointercancel" || Math.hypot(shift.x, shift.y) < 1) {
+        showStrokeShift(strokeIds, 0, 0);
+        cardElements.forEach((card) => { card.style.transform = ""; card.classList.remove("moving"); });
+        redrawLinksForMove(cardMoving, () => ({ x: 0, y: 0 }));
+        return;
+      }
+      void moveDraggedCards(cardIds, shift.x, shift.y, { strokeIds });
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+  }
+
+  // Selecting strokes with the pen kit's box or lasso: strokes only, no cards.
+  const lassoOverlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  lassoOverlay.classList.add("mindmap-lasso");
+  lassoOverlay.setAttribute("aria-hidden", "true");
+  const lassoPath = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+  lassoOverlay.append(lassoPath);
+  lassoOverlay.style.display = "none";
+
+  function onPenSelectDown(event) {
+    const tool = state.ink.tool;
+    if (!String(tool).startsWith("select") || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // So Backspace deletes what gets selected.
+    canvas.focus({ preventScroll: true });
+    const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+    const hit = hitStroke(event.clientX, event.clientY);
+    if (hit) {
+      if (!state.selectedStrokes.has(hit.id)) selectStrokes([hit.id], { additive });
+      startStrokeDrag(event, { withCards: false });
+      return;
+    }
+    const base = additive ? new Set(state.selectedStrokes) : new Set();
+    const start = { x: event.clientX, y: event.clientY };
+    const points = [[start.x, start.y]];
+    const bounds = root.getBoundingClientRect();
+    const lasso = tool === "select-lasso";
+    const move = (moveEvent) => {
+      points.push([moveEvent.clientX, moveEvent.clientY]);
+      let hits;
+      if (lasso) {
+        lassoOverlay.style.display = "";
+        lassoPath.setAttribute("points", points.map(([x, y]) => `${x - bounds.left},${y - bounds.top}`).join(" "));
+        hits = strokesInLasso(points);
+      } else {
+        const box = {
+          left: Math.min(start.x, moveEvent.clientX), right: Math.max(start.x, moveEvent.clientX),
+          top: Math.min(start.y, moveEvent.clientY), bottom: Math.max(start.y, moveEvent.clientY)
+        };
+        marquee.hidden = false;
+        Object.assign(marquee.style, { left: `${box.left - bounds.left}px`, top: `${box.top - bounds.top}px`, width: `${box.right - box.left}px`, height: `${box.bottom - box.top}px` });
+        hits = strokesInRect(box);
+      }
+      state.selected = new Set();
+      state.primary = ROOT_ID;
+      state.selectedStrokes = new Set([...base, ...hits]);
+      renderSelection();
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      marquee.hidden = true;
+      lassoOverlay.style.display = "none";
+      if (points.length < 3 && !additive) selectStrokes([]);
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+  }
+  mapInkLayer.addEventListener("pointerdown", onPenSelectDown);
 
   function startCanvasPen() {
     if (canvasPen || state.view !== "map") return;
     stopMapInk();
     hideContextMenu();
-    const history = [];
     const detach = attachInkWriting(mapInkLayer, {
       getStrokes: () => state.mapInk,
       getTool: () => state.ink.tool,
       getInk: () => state.ink.ink,
       getWidth: () => state.ink.width,
-      onChange: (strokes) => {
-        history.push(state.mapInk);
-        void saveMapInk(strokes);
-      }
+      onChange: (strokes) => void saveMapInk(strokes)
     });
     const bar = createInkBar({
       state: state.ink,
       iconBase: "../assets/icons/",
+      selectTools: true,
       className: "pt-ink-bar mindmap-canvas-ink-bar",
       onAction: (action) => {
         if (action === "done") stopCanvasPen();
-        else if (action === "undo" && history.length) void saveMapInk(history.pop());
+        // The pen's undo is the map's undo (⌘Z): strokes and cards together.
+        else if (action === "undo") void undo();
       }
     });
     root.append(bar);
@@ -827,6 +1041,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   function stopCanvasPen() {
     if (!canvasPen) return;
+    if (String(state.ink.tool).startsWith("select")) state.ink.tool = "pen";
     canvasPen.detach();
     canvasPen.bar.remove();
     canvasPen = null;
@@ -1753,7 +1968,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   let spacePanned = false;
   const marquee = el("div", "mindmap-marquee");
   marquee.hidden = true;
-  root.append(marquee);
+  root.append(marquee, lassoOverlay);
 
   function startPan(event) {
     event.preventDefault();
@@ -1781,6 +1996,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     const start = { x: event.clientX, y: event.clientY };
     const additive = event.shiftKey || event.metaKey || event.ctrlKey;
     const base = additive ? new Set(state.selected) : new Set();
+    const baseStrokes = additive ? new Set(state.selectedStrokes) : new Set();
     let active = false;
     const move = (moveEvent) => {
       if (!active && Math.hypot(moveEvent.clientX - start.x, moveEvent.clientY - start.y) < DRAG_THRESHOLD) return;
@@ -1805,6 +2021,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       }).map((card) => card.dataset.nodeId);
       state.selected = new Set([...base, ...hits]);
       state.primary = hits.at(-1) || [...state.selected].at(-1) || ROOT_ID;
+      // Pen strokes the box touches are selected with the cards.
+      state.selectedStrokes = new Set([...baseStrokes, ...strokesInRect(box)]);
       renderSelection();
     };
     const up = () => {
@@ -1843,6 +2061,20 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const resizeHandle = event.target.closest?.("[data-resize]");
       if (resizeHandle) {
         startResize(event, resizeHandle.dataset.resize);
+        return;
+      }
+      // A pen stroke on the map: clicked, it is selected; dragged, it moves
+      // (with the cards selected along with it).
+      const strokeHitHere = pannable ? hitStroke(event.clientX, event.clientY) : null;
+      if (strokeHitHere) {
+        const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+        if (additive && state.selectedStrokes.has(strokeHitHere.id)) {
+          state.selectedStrokes.delete(strokeHitHere.id);
+          renderSelection();
+          return;
+        }
+        if (!state.selectedStrokes.has(strokeHitHere.id)) selectStrokes([strokeHitHere.id], { additive });
+        startStrokeDrag(event);
         return;
       }
       const element = getNodeElement(event.target);
@@ -1915,6 +2147,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
           card.style.transform = `translate(${offset.x}px, ${offset.y}px)`;
         });
         redrawLinksForMove(movingIds, offsetOf);
+        showStrokeShift(state.selectedStrokes, dx / state.zoom, dy / state.zoom);
         target = getDragTarget(lastPointer.x, lastPointer.y, dragIds, allFloating, lastPointer.alt);
         showDropMark(target);
       };
@@ -1943,6 +2176,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
               card.classList.remove("moving");
             });
             redrawLinksForMove(movingIds, () => ({ x: 0, y: 0 }));
+            showStrokeShift(state.selectedStrokes, 0, 0);
           };
           if (nodeId === null) return;
           if (!target || upEvent.type === "pointercancel") return settle();
@@ -1951,8 +2185,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
             // keep the height they were dragged to, in their own column.
             const dx = (lastPointer.x - start.x - panShift.x) / state.zoom;
             const dy = (lastPointer.y - start.y - panShift.y) / state.zoom;
-            if (Math.hypot(allFloating ? dx : 0, dy) < 2) return settle();
-            moveDraggedCards(dragIds, dx, dy);
+            if (Math.hypot(allFloating || state.selectedStrokes.size ? dx : 0, dy) < 2) return settle();
+            moveDraggedCards(dragIds, dx, dy, { strokeIds: state.selectedStrokes });
           } else {
             // The moved card is kept in view (say, after crossing to the other side).
             moveCards(dragIds, target.parentId, target.index, target.side).then(() => revealNode(nodeId));
@@ -2158,6 +2392,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       event.preventDefault();
       if (event.repeat) return;
       if (state.selectedLinkId) disconnectLink(state.selectedLinkId);
+      else if (state.selectedStrokes.size) deleteSelectedWithStrokes();
       else deleteSelected();
     } else if (event.key === "Escape") {
       hideContextMenu();
