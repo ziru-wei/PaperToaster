@@ -12,6 +12,7 @@ export const MessageType = Object.freeze({
   SIDE_PANEL_POPPED_OUT: "SIDE_PANEL_POPPED_OUT",
   SWITCH_SPLIT_SCREEN: "SWITCH_SPLIT_SCREEN",
   READER_APPLY_SPLIT_LAYOUT: "READER_APPLY_SPLIT_LAYOUT",
+  DOCK_SIDE_PANEL: "DOCK_SIDE_PANEL",
   // The Reader (our PDF viewer) and the side panel's mind map talk through these.
   READER_READY: "READER_READY",
   READER_OPEN_NATIVE: "READER_OPEN_NATIVE",

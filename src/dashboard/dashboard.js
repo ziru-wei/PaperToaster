@@ -1,4 +1,4 @@
-import { attachSplitScreenMenu } from "../components/split-screen-menu.js";
+import { attachSplitScreenButtons } from "../components/split-screen-buttons.js";
 import {
   deleteLibraryPaperGroup,
   getLibraryPaperSummary,
@@ -250,8 +250,12 @@ elements.search.addEventListener("input", () => {
   refreshRecords();
 });
 
-// Split / Switch for the side panel's own window (e.g. on a second screen).
-attachSplitScreenMenu(document.querySelector("#popOutSidePanel"), {
+// Side panel / new window / switch windows (e.g. the panel on a second screen).
+attachSplitScreenButtons({
+  sidePanel: document.querySelector("#dockSidePanel"),
+  newWindow: document.querySelector("#popOutSidePanel"),
+  switchWindows: document.querySelector("#switchSplitWindows")
+}, {
   onError: (error) => {
     elements.summary.textContent = `Split screen failed: ${error.message || String(error)}`;
   }

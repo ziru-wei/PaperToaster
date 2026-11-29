@@ -3002,13 +3002,17 @@ body.paper-list-resizing {
   background: rgba(255, 255, 255, 0.35);
 }
 
-.dashboard-popout-icon {
+.dashboard-split-icon {
   width: 17px;
   height: 17px;
   background: currentColor;
-  mask: url("../assets/icons/picture-in-picture.svg") center / contain no-repeat;
-  -webkit-mask: url("../assets/icons/picture-in-picture.svg") center / contain no-repeat;
+  mask: var(--split-icon) center / contain no-repeat;
+  -webkit-mask: var(--split-icon) center / contain no-repeat;
 }
+
+.dashboard-split-icon.is-side-panel { --split-icon: url("../assets/icons/columns-2.svg"); }
+.dashboard-split-icon.is-new-window { --split-icon: url("../assets/icons/square-arrow-up-right-enter.svg"); }
+.dashboard-split-icon.is-switch { --split-icon: url("../assets/icons/arrow-right-left.svg"); }
 
 .dashboard-settings-icon {
   width: 17px;

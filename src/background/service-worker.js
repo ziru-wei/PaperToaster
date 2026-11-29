@@ -7,6 +7,7 @@ import {
   getSidePanelPopoutWindowId,
   popOutSidePanel,
   switchSplitScreen,
+  dockSidePanel,
   registerSidePanelPopout
 } from "./side-panel-popout.js";
 import { unwrapReaderUrl } from "../storage/document-key.js";
@@ -28,8 +29,11 @@ registerReaderTakeover();
 registerSidePanelPopout();
 let fallbackLibraryPaperContext = null;
 
+// The toolbar icon opens the dashboard; the side panel has its own shortcut (Alt+S)
+// and buttons. Set on every start so an older "open the panel" setting is replaced.
+chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false })?.catch?.(() => {});
+
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
   chrome.contextMenus.create({
     id: CAPTURE_SELECTION_MENU_ID,
     title: "------------------------------>",
@@ -37,22 +41,22 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
-chrome.action.onClicked.addListener(async (tab) => {
-  if (tab?.windowId) {
-    await chrome.sidePanel.open({ windowId: tab.windowId });
-  }
-});
-
-chrome.commands.onCommand.addListener((command) => {
-  if (command !== "open-dashboard") {
-    return;
-  }
-
+function openDashboard() {
   openExtensionPageInExistingTab(
     chrome.runtime.getURL("src/dashboard/dashboard.html")
   ).catch((error) => {
     console.error("Could not open Paper Toaster dashboard", error);
   });
+}
+
+chrome.action.onClicked.addListener(() => {
+  openDashboard();
+});
+
+chrome.commands.onCommand.addListener((command) => {
+  if (command === "open-dashboard") {
+    openDashboard();
+  }
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
@@ -214,6 +218,9 @@ async function handleMessage(message, sender) {
 
     case MessageType.SWITCH_SPLIT_SCREEN:
       return switchSplitScreen(sender);
+
+    case MessageType.DOCK_SIDE_PANEL:
+      return dockSidePanel(message, sender);
 
     default:
       throw new Error(`Unknown message type: ${message?.type}`);

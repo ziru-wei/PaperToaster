@@ -7,7 +7,7 @@
 import { attachInkWriting, createInkBar, createInkSurface } from "../ink/ink.js";
 import * as pdfjsLib from "../../vendor/pdfjs/pdf.mjs";
 import { MessageType } from "../shared/messages.js";
-import { attachSplitScreenMenu } from "../components/split-screen-menu.js";
+import { attachSplitScreenButtons } from "../components/split-screen-buttons.js";
 import { attachCitationPreviews } from "./citation-popover.js";
 import { getLineJoins, getPageWords, respaceText } from "./line-spacing.js";
 import {
@@ -1543,51 +1543,55 @@ function openInBrowser() {
 }
 $("openNative").addEventListener("click", openInBrowser);
 // The side panel moves to a window of its own (e.g. on a second screen) and keeps following this tab.
-// Split / Switch for the side panel's own window.
-attachSplitScreenMenu($("popOutSidePanel"), {
+// Side panel / new window / switch windows.
+attachSplitScreenButtons({
+  sidePanel: $("dockSidePanel"),
+  newWindow: $("popOutSidePanel"),
+  switchWindows: $("switchSplitWindows")
+}, {
   onError: (error) => console.error("[Paper Toaster] Split screen failed", error)
 });
 
 // ---------------------------------------------------------------- split-screen layout
 
 // When the side panel moves to its own window, the Reader left behind becomes a
-// reading view: no contents pane, two pages side by side at 110%, centered.
-// After "Switch" (the browser window takes the panel's place) it shows one page
-// at a time, fit to width.
-const SPLIT_LAYOUT_SCALE = 1.1;
-let pendingSplitLayout = "";
+// reading view sized for its new shape: no contents pane, then
+// - a landscape PDF pane: two pages side by side at 110%, centered;
+// - a portrait PDF pane: one page at 120%, centered.
+// "Switch" only moves the windows; the layout and zoom stay as they are.
+const SPLIT_LAYOUT_SPREAD_SCALE = 1.1;
+const SPLIT_LAYOUT_SINGLE_SCALE = 1.2;
+let pendingSplitLayout = false;
 
-function applySplitLayout(mode) {
+function applySplitLayout() {
   if (!state.pdf || !pdfViewer.pagesCount) {
-    pendingSplitLayout = mode;
+    pendingSplitLayout = true;
     return;
   }
-  pendingSplitLayout = "";
+  pendingSplitLayout = false;
   const page = pdfViewer.currentPageNumber;
+  setOutlineOpen(false);
+  const container = elements.container;
+  const width = container.clientWidth || window.innerWidth;
+  const height = container.clientHeight || window.innerHeight;
+  const landscape = width > height;
   // Only for this view; the two-page button's saved choice stays as it was.
-  if (mode === "switched") {
-    setSpread(false, { save: false });
-    pdfViewer.currentScaleValue = "page-width";
-  } else {
-    setOutlineOpen(false);
-    setSpread(true, { save: false });
-    pdfViewer.currentScale = SPLIT_LAYOUT_SCALE;
-  }
+  setSpread(landscape, { save: false });
+  pdfViewer.currentScale = landscape ? SPLIT_LAYOUT_SPREAD_SCALE : SPLIT_LAYOUT_SINGLE_SCALE;
   pdfViewer.currentPageNumber = page;
   requestAnimationFrame(() => {
-    const container = elements.container;
     container.scrollLeft = Math.max(0, (container.scrollWidth - container.clientWidth) / 2);
   });
 }
 
 // The window is being resized at the same moment, so let its size settle first.
-function scheduleSplitLayout(mode) {
+function scheduleSplitLayout() {
   let lastWidth = -1;
   let checks = 0;
   const settle = () => {
     const width = window.innerWidth;
     if (width === lastWidth || checks >= 10) {
-      applySplitLayout(mode);
+      applySplitLayout();
       return;
     }
     lastWidth = width;
@@ -1599,12 +1603,13 @@ function scheduleSplitLayout(mode) {
 
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.type === MessageType.READER_APPLY_SPLIT_LAYOUT) {
-    scheduleSplitLayout(message.mode === "switched" ? "switched" : "split");
+    // Only sent when the panel splits off; Switch leaves the layout alone.
+    if (message.mode !== "switched") scheduleSplitLayout();
   }
 });
 
 eventBus.on("pagesloaded", () => {
-  if (pendingSplitLayout) applySplitLayout(pendingSplitLayout);
+  if (pendingSplitLayout) applySplitLayout();
 });
 
 function getDownloadName() {
