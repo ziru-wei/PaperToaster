@@ -198,8 +198,10 @@
   box-shadow: 0 0 0 2px var(--ring);
 }
 
+/* The card a drag would put cards under: a ring, a halo and a light tint. */
 .mindmap-card.drop-child {
-  box-shadow: 0 0 0 2px var(--ring), 0 0 0 5px color-mix(in srgb, var(--ring) 22%, transparent);
+  box-shadow: 0 0 0 2px var(--ring), 0 0 0 6px color-mix(in srgb, var(--ring) 28%, transparent);
+  background-image: linear-gradient(color-mix(in srgb, var(--ring) 14%, transparent), color-mix(in srgb, var(--ring) 14%, transparent));
 }
 
 .mindmap-card-text {
@@ -1124,4 +1126,13 @@ section.kanban-column.drop-after {
 /* Typed lines keep their breaks. */
 .mindmap-card-text {
   white-space: pre-wrap;
+}
+
+/* A dragged card about to join the card under the pointer: a dashed ring in
+   the new parent's color, slightly smaller, as if tucking in under it. */
+.mindmap-card.moving.joining {
+  opacity: 0.95;
+  outline: 2px dashed var(--join-ring, var(--ring));
+  outline-offset: 3px;
+  scale: 0.94;
 }
