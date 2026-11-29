@@ -7,7 +7,7 @@ import { readLocalPdfBytes } from "../document/local-pdf-import.js";
 import { getLocalPdfHashFromDocumentKey } from "../storage/document-key.js";
 import { getStoredDocumentByDocumentKey } from "../storage/document-store.js";
 import { getCachedPdf, getMindMap } from "../storage/reader-notes-store.js";
-import { locateHeading, selectMainSections } from "./section-map.js";
+import { locateAtDestination, locateHeading, selectMainSections } from "./section-map.js";
 
 if (globalThis.chrome?.runtime?.getURL) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("vendor/pdfjs/pdf.worker.mjs");
@@ -37,9 +37,11 @@ async function resolveDestination(pdf, dest) {
     const target = explicit[0];
     const pageIndex = Number.isInteger(target) ? target : target && typeof target === "object" ? await pdf.getPageIndex(target) : null;
     if (pageIndex === null) return null;
-    // An XYZ destination names the top of the spot it points at.
-    const y = explicit[1]?.name === "XYZ" && Number.isFinite(explicit[3]) ? explicit[3] : null;
-    return { page: pageIndex + 1, y };
+    // An XYZ destination names the left and top of the spot it points at; FitH and FitBH its top.
+    const kind = explicit[1]?.name;
+    const y = kind === "XYZ" ? explicit[3] : kind === "FitH" || kind === "FitBH" ? explicit[2] : null;
+    const x = kind === "XYZ" ? explicit[2] : null;
+    return { page: pageIndex + 1, y: Number.isFinite(y) ? y : null, x: Number.isFinite(x) ? x : null };
   } catch {
     return null;
   }
@@ -51,7 +53,7 @@ async function readOutline(pdf, documentKey) {
   const visit = async (items, depth) => {
     for (const item of items || []) {
       const where = await resolveDestination(pdf, item.dest);
-      entries.push({ title: String(item.title || "").trim(), depth, page: where?.page || null, y: where?.y ?? null });
+      entries.push({ title: String(item.title || "").trim(), depth, page: where?.page || null, y: where?.y ?? null, x: where?.x ?? null });
       await visit(item.items, depth + 1);
     }
   };
@@ -95,6 +97,11 @@ async function readPageItems(pdf, pageNumber, cache) {
 // nearest to it (an inferred outline's page can be off, or missing: then
 // nearest to `hint`, the page of the heading before it).
 async function findHeading(pdf, entry, cache, hint = 1) {
+  // The PDF's own table of contents points at the heading: highlight the line there.
+  if (entry.page && Number.isFinite(entry.y) && entry.page <= pdf.numPages) {
+    const found = locateAtDestination(await readPageItems(pdf, entry.page, cache), entry.title, entry);
+    if (found) return found;
+  }
   const anchor = entry.page || hint;
   const pages = Array.from({ length: pdf.numPages }, (_, index) => index + 1)
     .sort((left, right) => (Math.abs(left - anchor) - Math.abs(right - anchor)) || (right - left));
@@ -104,6 +111,11 @@ async function findHeading(pdf, entry, cache, hint = 1) {
       y: pageNumber === entry.page ? entry.y : null
     });
     if (found) return found;
+  }
+  // Nothing on any page reads like the title (its text may be garbled in the
+  // PDF): the line the table of contents points at is still the heading.
+  if (entry.page && Number.isFinite(entry.y) && entry.page <= pdf.numPages) {
+    return locateAtDestination(await readPageItems(pdf, entry.page, cache), entry.title, { ...entry, trust: true });
   }
   return null;
 }

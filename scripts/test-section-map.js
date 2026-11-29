@@ -4,6 +4,7 @@ import {
   SECTION_COLOR,
   SUBSECTION_COLOR,
   buildSectionCards,
+  locateAtDestination,
   locateHeading,
   selectMainSections
 } from "../src/mindmap/section-map.js";
@@ -163,4 +164,30 @@ test("running again updates the edited map in place", () => {
   ] });
   assert.equal(third.putAnnotations.length, 0);
   assert.ok(third.putNodes.every((node) => legacy.some((item) => item.id === node.id)));
+});
+
+test("the outline's destination points at the heading line", () => {
+  const items = [
+    item("Body text above the heading in this column.", 54, 520),
+    item("7", 54, 500, 12, 7, "Bold"),
+    item("LIMITATIONS AND FUTURE WORK", 68, 500, 12, 170, "Bold"),
+    item("Right column body text at the same height", 316, 500),
+    item("Our study has limitations. Future work will", 54, 486)
+  ];
+  const found = locateAtDestination(items, "7 Limitation And Future Work", { page: 9, x: 54, y: 514 });
+  assert.equal(found.text, "7 LIMITATIONS AND FUTURE WORK");
+  assert.equal(found.rects.length, 1);
+  assert.equal(found.rects[0].page, 9);
+  assert.ok(found.rects[0].x2 < 316, "stays in its column");
+
+  // Run-in heading at the destination.
+  const runIn = locateAtDestination([item("Participants. We recruited twelve people.", 54, 400, 10, 200)],
+    "4.1 Participants", { page: 1, x: 54, y: 410 });
+  assert.equal(runIn.text, "4.1 Participants");
+  assert.ok(runIn.rects[0].x2 < 54 + 100);
+
+  // Text that does not read like the title: searched for instead, unless trusted.
+  const garbled = [item("\u0013\u0014\u0015\u0016", 54, 500, 12, 80)];
+  assert.equal(locateAtDestination(garbled, "Method", { page: 1, x: 54, y: 512 }), null);
+  assert.equal(locateAtDestination(garbled, "Method", { page: 1, x: 54, y: 512, trust: true }).text, "Method");
 });

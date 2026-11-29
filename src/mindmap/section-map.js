@@ -274,6 +274,96 @@ export function locateHeading(items, title, { page = 1, y = null } = {}) {
   return { text, rects };
 }
 
+// The heading at an outline entry's destination: the PDF's own table of
+// contents names the page and the top (and often the left) of each heading,
+// so the line there is the heading, whatever its wording. `y` is the
+// destination's top, `x` its left (or null). Resolves like locateHeading, or
+// null when the line there does not read like the title (then search instead).
+// `trust`: take the line there even when its text does not read like the
+// title (its text may be garbled in the PDF); a last resort after searching.
+export function locateAtDestination(items, title, { page = 1, x = null, y = null, trust = false } = {}) {
+  if (!Number.isFinite(y)) return null;
+  const target = core(title);
+  if (!target) return null;
+  const lines = groupLines(items || []);
+  const segmentOf = (line) => {
+    const inColumn = line.items.filter((item) => !Number.isFinite(x) || item.x + item.width > x - 4);
+    if (!inColumn.length) return [];
+    // From the first run at the destination's left, along the line while the runs stay close.
+    const segment = [inColumn[0]];
+    for (const item of inColumn.slice(1)) {
+      const last = segment.at(-1);
+      if (item.x - (last.x + last.width) > Math.max(item.size, last.size) * 2.5) break;
+      segment.push(item);
+    }
+    return segment;
+  };
+  const readable = (segment) => normalizeHeadingText(stripNumbering(segment.map((item) => item.str).join(" ")));
+  // The first line whose top is at or just below the destination's top.
+  const candidates = lines.filter((line) => line.y + line.size * 0.8 <= y + line.size * 1.2 && line.y >= y - 80);
+  for (const line of candidates.slice(0, 3)) {
+    let segment = segmentOf(line);
+    let text = readable(segment);
+    if (!segment.length || (!text && !trust)) continue;
+    const head = target.slice(0, Math.min(6, target.length));
+    const reads = Boolean(text) && (text.startsWith(head) || target.startsWith(text.slice(0, Math.min(6, text.length))));
+    if (!reads && !trust) continue;
+    if (!reads) {
+      // Only the line itself: nothing to compare its length with.
+      const rects = [{ page, ...segment.reduce((box, item) => {
+        const rect = itemRect(item);
+        return box ? { x1: Math.min(box.x1, rect.x1), y1: Math.min(box.y1, rect.y1), x2: Math.max(box.x2, rect.x2), y2: Math.max(box.y2, rect.y2) } : rect;
+      }, null) }];
+      return { text: String(title || "").replace(/\s+/g, " ").trim(), rects };
+    }
+    // A heading that wraps: the next line continues it.
+    if (text.length < target.length && target.startsWith(text)) {
+      const index = lines.indexOf(line);
+      const next = lines[index + 1];
+      if (next && line.y - next.y <= Math.max(line.size, next.size) * 1.8) {
+        const more = segmentOf(next).filter((item) => !Number.isFinite(x) || Math.abs(item.x - segment[0].x) < line.size * 6 || item.x > segment[0].x);
+        if (more.length && target.startsWith(readable([...segment, ...more]).slice(0, target.length))) {
+          segment = [...segment, ...more];
+          text = readable(segment);
+        }
+      }
+    }
+    // A heading that runs into its paragraph stops where the title does.
+    let share = 1;
+    let exact = true;
+    if (text.length > target.length + 2 && text.startsWith(target)) {
+      exact = false;
+      let seen = normalizeHeadingText(stripNumbering(segment[0].str)).length;
+      let cut = 0;
+      while (cut < segment.length - 1 && seen < target.length) {
+        cut += 1;
+        seen += normalizeHeadingText(segment[cut].str).length;
+      }
+      const lastText = normalizeHeadingText(cut === 0 ? stripNumbering(segment[0].str) : segment[cut].str);
+      const over = seen - target.length;
+      share = lastText.length ? Math.max(0.05, (lastText.length - over) / lastText.length) : 1;
+      segment = segment.slice(0, cut + 1);
+    }
+    const rects = [];
+    segment.forEach((item, index) => {
+      const rect = { page, ...itemRect(item) };
+      if (index === segment.length - 1 && share < 1) rect.x2 = item.x + item.width * share;
+      const same = rects.find((other) => Math.abs((other.y1 + other.y2) / 2 - (rect.y1 + rect.y2) / 2) <= item.size * 0.35);
+      if (same) {
+        same.x1 = Math.min(same.x1, rect.x1);
+        same.x2 = Math.max(same.x2, rect.x2);
+        same.y1 = Math.min(same.y1, rect.y1);
+        same.y2 = Math.max(same.y2, rect.y2);
+      } else {
+        rects.push(rect);
+      }
+    });
+    const printed = segment.map((item) => item.str).join(" ").replace(/\s+/g, " ").trim();
+    return { text: exact ? printed : String(title || "").replace(/\s+/g, " ").trim(), rects };
+  }
+  return null;
+}
+
 // ---- Turning the sections into cards ----
 
 function sameHeading(annotation, page, text) {
