@@ -1096,3 +1096,32 @@ section.kanban-column.drop-after {
   pointer-events: none;
   mix-blend-mode: multiply;
 }
+
+/* A card given a width from its corner: that width, past the usual maximum. */
+.mindmap-card.sized {
+  max-width: none;
+}
+
+/* A typed card's "- " lines, shown as a bullet list. */
+.mindmap-card-text.has-list {
+  white-space: normal;
+}
+
+.mindmap-card-text .mindmap-note-line {
+  white-space: pre-wrap;
+}
+
+.mindmap-card-text .mindmap-note-list {
+  margin: 1px 0;
+  padding-left: 13px;
+  white-space: pre-wrap;
+}
+
+.mindmap-card-text .mindmap-note-list li {
+  margin: 0;
+}
+
+/* Typed lines keep their breaks. */
+.mindmap-card-text {
+  white-space: pre-wrap;
+}
