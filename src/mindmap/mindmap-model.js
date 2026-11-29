@@ -16,6 +16,23 @@ export const MIND_MAP_SELECTION_KEY = "mindMapSelection";
 // Purple and lavender are for headings: sections and subsections (the
 // "Map the sections" button uses them).
 export const HIGHLIGHT_COLORS = ["yellow", "green", "cyan", "gray", "purple", "lavender"];
+// What the everyday colors mean by default. Each paper can rename them (its
+// map record's colorLabels); the others go by their color's name.
+export const DEFAULT_COLOR_LABELS = {
+  green: "Research method",
+  yellow: "Opinion / insight",
+  cyan: "Technical method"
+};
+
+// A color's name in a paper: its own name for it, the default meaning, or the color.
+export function getColorLabel(color, labels = {}) {
+  const own = typeof labels?.[color] === "string" ? labels[color].trim() : "";
+  if (own) return own;
+  if (DEFAULT_COLOR_LABELS[color]) return DEFAULT_COLOR_LABELS[color];
+  if (color === "none") return "No color";
+  if (color === "underline" || color === "red") return "Underline";
+  return color ? color[0].toUpperCase() + color.slice(1) : "";
+}
 // A text annotation is a highlight (one of the colors), an underline, which
 // is always red (the to-read list), or a "line": an underline in its own
 // color, for headings below subsections (purple). Area selections use the colors.

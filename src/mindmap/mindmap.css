@@ -1,9 +1,9 @@
 /* The mind map in the side panel: a toolbar, then the map canvas or the outline. */
 .mindmap-panel {
-  --mm-yellow: #ffd60a;
-  --mm-green: #6fd66b;
-  --mm-cyan: #35d0e6;
-  --mm-gray: #9a9a9a;
+  --mm-yellow: #ffd000;
+  --mm-green: #22cc55;
+  --mm-cyan: #00c2ee;
+  --mm-gray: #c9c9c9;
   --mm-purple: #7c3aed;
   --mm-lavender: #c4b5fd;
   --mm-red: #e5484d;
@@ -1157,4 +1157,48 @@ section.kanban-column.drop-after {
 .mindmap-card.mindmap-root .mindmap-root-note.inline-editing:empty::before {
   content: attr(data-placeholder);
   color: rgba(255, 255, 255, 0.5);
+}
+
+/* What the color under the pointer (or the card's color) means in this paper. */
+.mindmap-context-color-name {
+  padding: 0 9px 4px;
+  color: #6f6f6f;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+/* A short notice at the bottom of the panel (like the Library's). */
+.mindmap-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  z-index: 60;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  border: 1px solid rgba(82, 82, 82, 0.12);
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: #3f3f3f;
+  background: rgba(250, 250, 250, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
+  font: 500 11.5px/1.35 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transform: translateX(-50%);
+  animation: mindmap-toast-in 160ms ease-out;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.mindmap-toast[hidden] {
+  display: none;
+}
+
+.mindmap-toast.hiding {
+  opacity: 0;
+}
+
+@keyframes mindmap-toast-in {
+  from { opacity: 0; transform: translate(-50%, 6px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
 }
