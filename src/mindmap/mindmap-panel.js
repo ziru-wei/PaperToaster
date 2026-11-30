@@ -30,7 +30,8 @@ import {
   moveNode
 } from "./mindmap-model.js";
 import { layoutMindMap, layoutTwoSidedMindMap } from "./mindmap-layout.js";
-import { getLibraryPaperShortNote, setLibraryPaperShortNote } from "../storage/library-store.js";
+import { getLibraryPaperShortNote, getLibraryPaperVideoUrl, setLibraryPaperShortNote } from "../storage/library-store.js";
+import { createVideoEmbed } from "../shared/video-embed.js";
 import { buildSectionCards, buildSubheadingCards } from "./section-map.js";
 import { getAreaHighlights, isAreaImageCurrent } from "../pdf/render-area.js";
 import {
@@ -265,6 +266,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     state.columnNotes = notes.map?.columnNotes && typeof notes.map.columnNotes === "object" ? notes.map.columnNotes : {};
     state.colorLabels = notes.map?.colorLabels && typeof notes.map.colorLabels === "object" ? notes.map.colorLabels : {};
     state.shortNote = state.inLibrary ? await getLibraryPaperShortNote(documentKey).catch(() => state.shortNote) : "";
+    // The paper's video link (a Library attribute) can be embedded on the canvas.
+    state.videoUrl = state.inLibrary ? await getLibraryPaperVideoUrl(documentKey).catch(() => state.videoUrl || "") : "";
     if (documentKey !== state.documentKey) return;
     const areaIds = notes.annotations.filter((annotation) => annotation.kind === "area").map((annotation) => annotation.id);
     state.images = areaIds.length ? await getAnnotationImages(areaIds) : new Map();
@@ -448,6 +451,13 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   }
 
   // A card on its own at (x, y) in map coordinates.
+  // The paper's video as a card at (x, y), embedded (YouTube plays in place).
+  async function addVideoCard(x, y) {
+    if (!state.inLibrary || !state.videoUrl) return;
+    const node = { ...createFloatingNode({ documentKey: state.documentKey, x, y }), video: state.videoUrl, imageWidth: 320 };
+    await commit({ putNodes: [node] }, { select: node.id });
+  }
+
   async function addFloatingCard(x, y, { text = "", annotationId = "" } = {}) {
     if (!state.inLibrary) return null;
     const node = createFloatingNode({ documentKey: state.documentKey, x, y, text, annotationId });
@@ -1451,9 +1461,23 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       handle.dataset.resize = node.id;
       fragment.append(handle);
     }
+    // The paper's video, embedded; the strip above it is where the card is
+    // grabbed (the player takes the pointer), and the corner resizes it.
+    if (!annotation && node.video) {
+      const strip = el("div", "mindmap-video-strip");
+      strip.textContent = "Video";
+      const embed = createVideoEmbed(node.video, { className: "mindmap-card-image mindmap-card-video" });
+      if (embed) {
+        embed.style.width = `${Number(node.imageWidth) > 0 ? node.imageWidth : 320}px`;
+        fragment.append(strip, embed);
+        const handle = el("span", "mindmap-resize");
+        handle.dataset.resize = node.id;
+        fragment.append(handle);
+      }
+    }
     const text = getNodeText(node, state.annotations);
     const editing = state.editingId === node.id;
-    const isPicture = annotation?.kind === "area" || Boolean(!annotation && node.image?.dataUrl);
+    const isPicture = annotation?.kind === "area" || Boolean(!annotation && (node.image?.dataUrl || node.video));
     if (text || !isPicture || editing) {
       const body = el("div", "mindmap-card-text");
       // Typed text can have lines and "- " bullets; a highlight's quote is plain.
@@ -1557,7 +1581,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   function applyCardColor(element, node) {
     const annotation = state.annotations.get(node.annotationId);
     element.dataset.color = getCardColor(node);
-    element.dataset.kind = annotation?.kind || (node.image?.dataUrl ? "image" : "note");
+    element.dataset.kind = annotation?.kind || (node.image?.dataUrl ? "image" : node.video ? "video" : "note");
   }
 
   // Screen point to map coordinates (before pan and zoom).
@@ -2244,13 +2268,17 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     const startX = event.clientX;
     const startWidth = image.getBoundingClientRect().width / state.zoom;
     let width = startWidth;
+    const maxWidth = node.video ? 960 : 640;
+    // A video's player would take the pointer from the drag.
+    root.classList.add("resizing");
     const move = (moveEvent) => {
-      width = Math.max(60, Math.min(640, startWidth + (moveEvent.clientX - startX) / state.zoom));
+      width = Math.max(60, Math.min(maxWidth, startWidth + (moveEvent.clientX - startX) / state.zoom));
       image.style.width = `${width}px`;
     };
     const up = () => {
       window.removeEventListener("pointermove", move, true);
       window.removeEventListener("pointerup", up, true);
+      root.classList.remove("resizing");
       if (Math.abs(width - startWidth) >= 2) updateNode(nodeId, { imageWidth: Math.round(width) });
     };
     window.addEventListener("pointermove", move, true);
@@ -2545,7 +2573,14 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   canvas.addEventListener("contextmenu", (event) => {
     const element = getNodeElement(event.target);
-    if (!element) return;
+    if (!element) {
+      // A blank spot: the paper's video can be embedded there.
+      if (state.view !== "map" || !state.inLibrary || !state.videoUrl) return;
+      event.preventDefault();
+      const point = toMapPoint(event.clientX, event.clientY);
+      openContextMenu([], [[{ icon: "video", label: "Add video", run: () => void addVideoCard(point.x, point.y) }]], event.clientX, event.clientY);
+      return;
+    }
     event.preventDefault();
     if (element.dataset.nodeId === ROOT_ID) showRootContextMenu(event.clientX, event.clientY);
     else showContextMenu(element.dataset.nodeId, event.clientX, event.clientY);
@@ -3088,6 +3123,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   const refreshShortNote = async () => {
     if (!state.documentKey || !state.inLibrary || state.shortNoteEditing || document.hidden) return;
     const documentKey = state.documentKey;
+    state.videoUrl = await getLibraryPaperVideoUrl(documentKey).catch(() => state.videoUrl);
     const note = await getLibraryPaperShortNote(documentKey).catch(() => state.shortNote);
     if (documentKey !== state.documentKey || state.shortNoteEditing || note === state.shortNote) return;
     state.shortNote = note;
