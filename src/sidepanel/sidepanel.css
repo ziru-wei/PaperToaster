@@ -4594,6 +4594,18 @@ body.has-paper-tabs header {
   stroke-linejoin: round;
 }
 
+/* The panel's general button style (32px tall, light hover fill) must not
+   reach the tab's own buttons: they would spill past the tab's shape. */
+.paper-tab-label,
+.paper-tab-close {
+  min-height: 0;
+}
+
+.paper-tab-label:hover,
+.paper-tab-label:active {
+  background: transparent;
+}
+
 /* The paper is open in a browser tab: a short dark line on top of its tab. */
 .paper-tab.open-in-browser::after {
   position: absolute;
