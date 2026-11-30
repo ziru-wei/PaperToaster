@@ -30,6 +30,7 @@ import {
   moveNode
 } from "./mindmap-model.js";
 import { layoutMindMap, layoutTwoSidedMindMap } from "./mindmap-layout.js";
+import { attachShortNoteEditor } from "../dashboard/short-note-editor.js";
 import { getLibraryPaperShortNote, setLibraryPaperShortNote } from "../storage/library-store.js";
 import { buildSectionCards, buildSubheadingCards } from "./section-map.js";
 import { getAreaHighlights, isAreaImageCurrent } from "../pdf/render-area.js";
@@ -1489,7 +1490,10 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   }
 
   // The paper's short note under the title, edited in place (double-click it,
-  // or "Add short note" in the title's right-click menu).
+  // or "Add short note" in the title's right-click menu). It uses the
+  // Library's own editor, so it looks the same at rest and while typed in
+  // (bullets, nesting, wrapping): nothing moves when editing starts or ends. Double-click edits; Return saves,
+  // Shift+Return adds a line, Tab nests a bullet, Esc cancels.
   function createRootNote() {
     if (!state.inLibrary) return null;
     const editing = state.shortNoteEditing;
@@ -1497,16 +1501,31 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     if (!note && !editing) return null;
     const body = el("div", "mindmap-card-text mindmap-root-note");
     body.dataset.rootNote = "true";
+    // The editor works on an inline element, where a typed line break stays text.
+    const text = el("span", "mindmap-root-note-text");
+    body.append(text);
+    const editor = attachShortNoteEditor(text, {
+      value: note,
+      placeholder: "Short note…",
+      trigger: "none",
+      onSave: (text) => saveShortNote(text),
+      onEditingChange: (on) => {
+        if (on || !state.shortNoteEditing) return;
+        state.shortNoteEditing = false;
+        state.editDraft = null;
+        render();
+        canvas.focus({ preventScroll: true });
+      }
+    });
     if (editing) {
-      makeInlineEditable(body, {
-        key: "root-note",
-        value: note,
-        placeholder: "Short note…",
-        shiftNewline: true,
-        onFinish: (save, value) => finishShortNote(value, save)
+      const draft = state.editDraft?.key === "root-note" ? state.editDraft.text : null;
+      // focusInlineEdit puts the caret where the note was double-clicked.
+      text.dataset.editKey = "root-note";
+      body.classList.add("editing");
+      editor.startEditing({ draft, focus: false });
+      text.addEventListener("input", () => {
+        state.editDraft = { key: "root-note", text: editor.getDraft() };
       });
-    } else {
-      renderNoteText(body, note);
     }
     return body;
   }
@@ -1520,23 +1539,21 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     render();
   }
 
-  async function finishShortNote(value, save) {
-    if (!state.shortNoteEditing) return;
-    state.shortNoteEditing = false;
-    const text = String(value || "").replace(/\r/g, "").split("\n").map((line) => line.replace(/[ \t]+$/, "")).join("\n").replace(/^\n+|\n+$/g, "");
-    if (save && text !== state.shortNote && state.documentKey) {
-      const documentKey = state.documentKey;
-      state.shortNote = text;
-      render();
-      try {
-        const saved = await setLibraryPaperShortNote(documentKey, text, { title: state.title });
-        if (documentKey === state.documentKey) state.shortNote = saved;
-      } catch (error) {
-        onError?.(error);
+  async function saveShortNote(text) {
+    if (text === state.shortNote || !state.documentKey) return;
+    const documentKey = state.documentKey;
+    state.shortNote = text;
+    try {
+      const saved = await setLibraryPaperShortNote(documentKey, text, { title: state.title });
+      if (documentKey === state.documentKey && !state.shortNoteEditing) {
+        state.shortNote = saved;
+        if (state.view === "map") render();
       }
+    } catch (error) {
+      onError?.(error);
     }
-    render();
   }
+
 
   function createRootTitle() {
     const text = el("div", "mindmap-card-text");
@@ -1641,11 +1658,18 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       return node?.collapsed ? [] : (children.get(id) || []).map((child) => child.id);
     };
     // First-level cards marked "left" grow to the left of the title.
+    // The title card's links meet its title line, so a short note under the
+    // title grows downward and nothing else moves while it is typed in.
+    const rootHeader = rootCard.querySelector(".mindmap-card-text:not(.mindmap-root-note)");
+    const rootAnchor = rootHeader && rootCard.querySelector(".mindmap-root-note")
+      ? rootHeader.offsetTop + rootHeader.offsetHeight / 2
+      : undefined;
     const tree = layoutTwoSidedMindMap({
       rootId: ROOT_ID,
       getChildren: getKids,
       getSize,
       getOffset,
+      getAnchor: (id) => (id === ROOT_ID ? rootAnchor : undefined),
       isLeft: (id) => state.nodes.find((node) => node.id === id)?.side === "left"
     });
     // The layout starts from the tree's top edge, so a change anywhere (say a

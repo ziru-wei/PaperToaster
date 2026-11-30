@@ -7,16 +7,26 @@
 // Tab indents the line (a nested bullet), Shift+Tab outdents it. Each level
 // is stored as two spaces before the "- " and shown as two em spaces.
 
-const BULLET = "• ";
+// One bullet per level, like a document: •, then ◦, then ▪, then • again.
+const BULLETS = ["•", "◦", "▪"];
 const BULLET_LINE = /(^|\n)([ \u2003]*)- /g;
+const SHOWN_BULLET_LINE = /(^|\n)(\u2003*)[•◦▪] /g;
 const INDENT = "\u2003\u2003";
+
+const bulletFor = (indent) => `${BULLETS[Math.floor(indent.length / 2) % BULLETS.length]} `;
+
+// Gives each shown bullet the glyph of its level (same length, so a caret
+// offset stays put).
+function setBulletGlyphs(text) {
+  return text.replace(SHOWN_BULLET_LINE, (match, start, indent) => `${start}${indent}${bulletFor(indent)}`);
+}
 
 // Stored text → shown text: "- " at a line start shows as a bullet, and
 // leading spaces show as wide spaces so nesting reads clearly.
 export function formatShortNote(note) {
   return String(note || "")
     .replace(/^ +/gm, (spaces) => "\u2003".repeat(spaces.length))
-    .replace(BULLET_LINE, `$1$2${BULLET}`);
+    .replace(BULLET_LINE, (match, start, indent) => `${start}${indent}${bulletFor(indent)}`);
 }
 
 // Shown text → stored text.
@@ -24,7 +34,7 @@ export function parseShortNote(text) {
   return String(text || "")
     .replace(/\r\n?/g, "\n")
     .replace(/^[\u2003\t]+/gm, (indent) => indent.replace(/\t/g, "  ").replace(/\u2003/g, " "))
-    .replace(/(^|\n)( *)• /g, "$1$2- ")
+    .replace(/(^|\n)( *)[•◦▪] /g, "$1$2- ")
     .replace(/[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/^\n+|\s+$/g, "");
@@ -32,7 +42,9 @@ export function parseShortNote(text) {
 
 // `element` shows the note; clicking it edits in place. `onSave(text)` gets
 // the stored form. Returns { startEditing, save, isEditing }.
-export function attachShortNoteEditor(element, { value = "", placeholder = "Short note", maxLength = 500, onSave, onEditingChange } = {}) {
+// `trigger`: "click" starts editing on a click; "none" leaves it to the
+// caller (the map edits on double-click).
+export function attachShortNoteEditor(element, { value = "", placeholder = "Short note", maxLength = 500, trigger = "click", onSave, onEditingChange } = {}) {
   let current = String(value || "");
   let editing = false;
 
@@ -76,7 +88,7 @@ export function attachShortNoteEditor(element, { value = "", placeholder = "Shor
       const { text, caret } = readCaret(element);
       const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
       const line = text.slice(lineStart, caret);
-      const bullet = line.match(/^(\u2003*)• /);
+      const bullet = line.match(/^(\u2003*)[•◦▪] /);
       if (bullet && line === bullet[0] && bullet[1]) {
         // Shift+Enter on an empty nested bullet moves it out a level…
         outdentLine(element, text, caret);
@@ -93,7 +105,7 @@ export function attachShortNoteEditor(element, { value = "", placeholder = "Shor
       if (event.shiftKey) outdentLine(element, text, caret);
       else {
         const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
-        replaceText(element, text.slice(0, lineStart) + INDENT + text.slice(lineStart), caret + INDENT.length);
+        replaceText(element, setBulletGlyphs(text.slice(0, lineStart) + INDENT + text.slice(lineStart)), caret + INDENT.length);
       }
     } else if (event.key === "Escape") {
       event.preventDefault();
@@ -106,12 +118,15 @@ export function attachShortNoteEditor(element, { value = "", placeholder = "Shor
   const handleInput = () => {
     const { text, caret } = readCaret(element);
     if (!/(^|\n)[\u2003]*- /.test(text)) return;
-    replaceText(element, formatShortNote(text), caret);
+    replaceText(element, setBulletGlyphs(formatShortNote(text)), caret);
   };
 
-  const handleBlur = () => finish(true);
+  // A re-render that drops the element mid-edit is not a finish.
+  const handleBlur = () => {
+    if (element.isConnected) finish(true);
+  };
 
-  const startEditing = ({ draft = null, caret = null } = {}) => {
+  const startEditing = ({ draft = null, caret = null, focus = true } = {}) => {
     if (editing) return;
     editing = true;
     element.setAttribute("contenteditable", "plaintext-only");
@@ -123,12 +138,14 @@ export function attachShortNoteEditor(element, { value = "", placeholder = "Shor
     element.addEventListener("input", handleInput);
     element.addEventListener("blur", handleBlur);
     onEditingChange?.(true);
+    if (!focus) return;
     element.focus({ preventScroll: true });
     placeCaret(element, caret ?? element.textContent.length);
   };
 
   element.classList.add("paper-short-note-editable");
   element.addEventListener("click", (event) => {
+    if (trigger !== "click" && !editing) return;
     if (event.shiftKey || editing) {
       if (editing) event.stopPropagation();
       return;
@@ -136,7 +153,9 @@ export function attachShortNoteEditor(element, { value = "", placeholder = "Shor
     event.stopPropagation();
     startEditing();
   });
-  element.addEventListener("dblclick", (event) => event.stopPropagation());
+  element.addEventListener("dblclick", (event) => {
+    if (editing || trigger === "click") event.stopPropagation();
+  });
   element.addEventListener("pointerdown", (event) => {
     if (editing) event.stopPropagation();
   });
@@ -159,7 +178,7 @@ function outdentLine(element, text, caret) {
   const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
   const indent = text.slice(lineStart).match(/^\u2003{1,2}/)?.[0] || "";
   if (!indent) return;
-  replaceText(element, text.slice(0, lineStart) + text.slice(lineStart + indent.length), Math.max(lineStart, caret - indent.length));
+  replaceText(element, setBulletGlyphs(text.slice(0, lineStart) + text.slice(lineStart + indent.length)), Math.max(lineStart, caret - indent.length));
 }
 
 function readCaret(element) {
@@ -202,6 +221,8 @@ function replaceText(element, text, caret) {
 
 function insertText(element, text) {
   // insertText keeps the browser's undo history; fall back to a manual edit.
+  // `element` must be inline (a span): in a block element Chrome inserts a
+  // line break as a <br> or a <div>, which the note's text would lose.
   if (document.execCommand?.("insertText", false, text)) return;
   const { text: current, caret } = readCaret(element);
   replaceText(element, current.slice(0, caret) + text + current.slice(caret), caret + text.length);
