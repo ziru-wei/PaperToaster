@@ -30,6 +30,7 @@ import { createScrollToLatestController } from "./scroll-to-latest-controller.js
 import { hydrateBreadTextElement } from "./bread-text.js";
 import { createSelectionPanelController } from "./selection-panel-controller.js";
 import { createSidePanelDocumentContext } from "./sidepanel-document-context.js";
+import { createPaperTabsController } from "./paper-tabs-controller.js";
 import { getSidePanelElements } from "./sidepanel-elements.js";
 import { createAgentOfflineComposerHint } from "./agent-offline-composer-hint.js";
 import { initializeUpdateNotice } from "../components/update-notice.js";
@@ -152,6 +153,12 @@ const documentContext = createSidePanelDocumentContext({
     syncSavedQuestionAnswerMode();
     // A newly added paper may repeat one already in the library.
     void duplicatePaperNotice.check(nextDocumentKey);
+    // The tab bar follows: this paper's tab comes to the front, or opens.
+    if (nextDocumentKey) {
+      paperTabs.open({ documentKey: nextDocumentKey, title: document?.title || "", url: document?.url || "" });
+    } else {
+      paperTabs.setActive("");
+    }
   },
   onComparativeReadingContext: async (context) => {
     await showComparativeReadingContext(context);
@@ -159,6 +166,40 @@ const documentContext = createSidePanelDocumentContext({
   onAskReadinessChange: updateAskReadiness,
   onAgentConnectionError: () => agentOfflineHint.reportConnectionError(),
   onDiagnostic: addDiagnostic
+});
+
+// ---- Tabs: several papers open in the panel ----
+const paperTabs = createPaperTabsController({
+  container: document.querySelector("#paperTabs"),
+  onSelect: (tab) => showPaperTab(tab),
+  onClose: ({ wasActive, next }) => {
+    if (!wasActive) return;
+    if (next) {
+      void showPaperTab(next);
+    } else {
+      void documentContext.showEmptyPanel().catch((error) => {
+        addDiagnostic(`Could not clear the panel: ${error.message || String(error)}`);
+      });
+    }
+  }
+});
+
+async function showPaperTab(tab) {
+  try {
+    const shown = await documentContext.showLibraryPaper(tab.documentKey);
+    if (!shown) {
+      // The paper left the library: its tab goes too.
+      paperTabs.remove(tab.documentKey);
+      documentContext.followMainView();
+    }
+  } catch (error) {
+    documentContext.showError(`Could not open this paper.\n${error.message || String(error)}`);
+  }
+}
+
+elements.documentTitle.addEventListener("input", () => {
+  const documentKey = documentContext.getCurrentDocument()?.documentKey;
+  if (documentKey) paperTabs.updateTitle(documentKey, elements.documentTitle.value);
 });
 
 const agentOfflineHint = createAgentOfflineComposerHint({
@@ -512,7 +553,7 @@ chrome.runtime.onMessage.addListener((message) => {
     if (comparativeReading.shouldIgnoreContextRefresh(message.context)) {
       return;
     }
-    documentContext.scheduleRefreshState();
+    documentContext.handleLibraryContextChanged();
   }
 
   if (message?.type === MessageType.LIBRARY_PAPER_ACTIVITY_CHANGED) {

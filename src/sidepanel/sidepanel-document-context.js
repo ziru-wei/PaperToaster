@@ -47,6 +47,11 @@ export function createSidePanelDocumentContext({
   let manualParseReady = false;
   let preservedViewTabId = null;
   let preservingExternalNavigation = false;
+  // A paper picked from the panel's tab bar stays in the panel until the main
+  // view moves (another tab, another address, another dashboard selection).
+  let pinnedView = null;
+  // The paper the main view itself shows, whatever the panel shows.
+  let mainDocumentKey = "";
 
   elements.reloadPdf.addEventListener("click", () => {
     const confirmed = window.confirm(
@@ -91,6 +96,13 @@ export function createSidePanelDocumentContext({
     } catch (error) {
       showError(error.message);
       return;
+    }
+    if (pinnedView) {
+      if (getTabSignature(nextTab) === pinnedView.signature) {
+        activeTab = nextTab;
+        return;
+      }
+      pinnedView = null;
     }
     // The main view moved to a page that is not a paper (and not the dashboard):
     // the panel stays on the paper it shows.
@@ -318,6 +330,10 @@ export function createSidePanelDocumentContext({
   async function refreshSelection() {
     try {
       activeTab = await getActiveTab();
+      // A selection in the main view belongs to its paper, not to a pinned one.
+      if (pinnedView) {
+        return;
+      }
       if (isReadingDashboardTab(activeTab) || !canLoadDocumentFromTab(activeTab)) {
         // No PDF selection here; quotes sent from the mind map stay.
         selectionPanel.render(null);
@@ -342,6 +358,7 @@ export function createSidePanelDocumentContext({
     renderContextReady(false);
     clearError();
     clearDiagnostics();
+    pinnedView = null;
 
     try {
       onDiagnostic?.("Step 1: reading active browser tab.");
@@ -468,6 +485,9 @@ export function createSidePanelDocumentContext({
   }
 
   async function renderDocument(document, options = {}) {
+    if (!pinnedView) {
+      mainDocumentKey = String(document?.documentKey || "");
+    }
     if (!document) {
       currentDocument = null;
       await conversation.setDocumentUrl("");
@@ -693,6 +713,72 @@ export function createSidePanelDocumentContext({
     return currentDocument;
   }
 
+  // Shows a library paper picked from the tab bar. The main view's own paper
+  // goes back to following the main view. Resolves false when the paper is gone.
+  async function showLibraryPaper(documentKey) {
+    const key = String(documentKey || "").trim();
+    if (!key) return false;
+    const tab = await getActiveTab().catch(() => null);
+    if (tab) activeTab = tab;
+    preservedViewTabId = null;
+    if (key === mainDocumentKey) {
+      // Back to the main view's own paper: follow the main view again.
+      pinnedView = null;
+      await refreshState();
+      if (currentDocument?.documentKey === key) return true;
+    }
+    pinnedView = { signature: getTabSignature(activeTab), documentKey: key };
+    const request = beginDocumentRequest(activeTab);
+    clearError();
+    renderIdleState(false);
+    const [storedDocument, paper] = await Promise.all([
+      getStoredDocumentByDocumentKey(key).catch(() => null),
+      getLibraryPaperSummary(key).catch(() => null)
+    ]);
+    if (!isCurrentDocumentRequest(request) || pinnedView?.documentKey !== key) return true;
+    if (!storedDocument) {
+      pinnedView = null;
+      return false;
+    }
+    selectionPanel.clearComposerSelection();
+    await renderDocumentIfCurrent(mergeLibraryDocument(storedDocument, paper, {
+      mode: "library-paper",
+      source: "panel-tab"
+    }), request);
+    // Reload parses the main view's paper, so it waits until the panel follows it again.
+    elements.reloadPdf.disabled = true;
+    return true;
+  }
+
+  // The last tab was closed: the panel is empty until the main view moves.
+  async function showEmptyPanel() {
+    const tab = await getActiveTab().catch(() => null);
+    if (tab) activeTab = tab;
+    preservedViewTabId = null;
+    pinnedView = { signature: getTabSignature(activeTab), documentKey: "" };
+    const request = beginDocumentRequest(activeTab);
+    await renderDocumentIfCurrent(null, request);
+    renderIdleState(true);
+  }
+
+  // Follow the main view again.
+  function followMainView() {
+    pinnedView = null;
+    scheduleRefreshState();
+  }
+
+  // A paper picked in the dashboard (while it is the main view) is a move of the main view.
+  function handleLibraryContextChanged() {
+    if (pinnedView && isReadingDashboardTab(activeTab)) {
+      pinnedView = null;
+    }
+    scheduleRefreshState();
+  }
+
+  function isPinned() {
+    return Boolean(pinnedView);
+  }
+
   async function refreshFromSync() {
     if (!currentDocument?.documentKey) return;
     const previous = currentDocument;
@@ -720,6 +806,11 @@ export function createSidePanelDocumentContext({
     hasPreservedView,
     resumeActiveTabContext,
     getCurrentDocument,
+    showLibraryPaper,
+    showEmptyPanel,
+    followMainView,
+    handleLibraryContextChanged,
+    isPinned,
     refreshFromSync,
     clearError,
     showError
@@ -762,6 +853,12 @@ async function getActiveTab() {
     url: reader?.sourceUrl || tab.url,
     rawUrl: tab.url
   };
+}
+
+// What the main view shows: the browser tab and the address in it.
+function getTabSignature(tab) {
+  if (!tab) return "";
+  return `${tab.windowId}:${tab.id}:${tab.rawUrl || ""}:${tab.url || ""}`;
 }
 
 async function queryActiveTab() {
