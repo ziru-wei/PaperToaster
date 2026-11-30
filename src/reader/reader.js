@@ -27,11 +27,13 @@ import {
   getCachedPdf,
   getMindMap,
   getPageInkStrokes,
+  getReaderNotes,
   listAnnotations,
   listMindMapNodes,
   putAnnotationImage,
   putCachedPdf,
   pageInkChanges,
+  restoreReaderNotes,
   syncMindMapPdf,
   updateAnnotation,
   writeReaderNotes
@@ -41,6 +43,7 @@ import {
   MIND_MAP_SELECTION_KEY,
   DEFAULT_HIGHLIGHT_COLOR,
   HIGHLIGHT_COLORS,
+  getColorLabel,
   normalizeHighlightColor
 } from "../mindmap/mindmap-model.js";
 import {
@@ -94,6 +97,8 @@ const state = {
   title: "",
   annotations: [],
   color: DEFAULT_HIGHLIGHT_COLOR,
+  // This paper's names for the highlight colors (its mind map's colorLabels).
+  colorLabels: {},
   cardMode: "auto",
   areaMode: false,
   focusedAnnotationId: "",
@@ -434,12 +439,21 @@ function createColorButton(color, checked, onPick) {
   button.type = "button";
   button.className = "reader-color";
   button.dataset.color = color;
+  // What the color means in this paper, shown on hover.
+  const label = getColorLabel(color, state.colorLabels);
+  button.dataset.tip = label;
   button.setAttribute("role", "radio");
-  button.setAttribute("aria-label", button.title);
+  button.setAttribute("aria-label", label);
   button.setAttribute("aria-checked", String(checked));
   button.addEventListener("click", () => onPick(color));
   return button;
 }
+
+async function loadColorLabels() {
+  const map = await getMindMap(documentKey).catch(() => null);
+  state.colorLabels = map?.colorLabels && typeof map.colorLabels === "object" ? map.colorLabels : {};
+}
+loadColorLabels();
 
 // The heading colors (purple, lavender, and the purple underline) wait behind
 // "…", beside the everyday four.
@@ -463,6 +477,8 @@ function createColorChoices(checkedColor, onPick, { onLine = null, lineChecked =
 }
 
 function renderDefaultControls() {
+  // The toolbar has no color bar any more; the last color used is remembered.
+  if (!$("defaultColors")) return;
   $("defaultColors").replaceChildren(...createColorChoices(state.color, (picked) => {
     state.color = picked;
     saveHighlightDefaults();
@@ -727,6 +743,7 @@ function startHandleDrag(event, annotation, which) {
       redrawAnnotationPages(original);
       return;
     }
+    await recordUndo();
     const saved = await updateAnnotation(annotation.id, { rects: current.rects, text: current.text, page: current.page });
     if (saved?.kind === "area") await renderAreaImage(saved).catch(() => {});
     await reloadAnnotations();
@@ -750,6 +767,70 @@ function getCommentSide(annotation, pageNumber, viewport) {
   const [, , pageWidth] = viewport.viewBox;
   // A highlight in the left half of the page gets its sticky in the left margin.
   return center < pageWidth / 2 ? "left" : "right";
+}
+
+// Where a page's text starts and ends, left to right, in PDF points, so a
+// sticky can fill the margin beside it without covering it. Found once per page.
+const pageTextExtents = new Map();
+
+function getPageTextExtent(pageNumber) {
+  const known = pageTextExtents.get(pageNumber);
+  if (known && !(known instanceof Promise)) return known;
+  if (!known && state.pdf) {
+    const pending = state.pdf.getPage(pageNumber)
+      .then((page) => page.getTextContent())
+      .then((content) => {
+        const lefts = [];
+        const rights = [];
+        for (const item of content.items) {
+          if (!item.str?.trim() || !item.transform) continue;
+          const x = item.transform[4];
+          lefts.push(x);
+          rights.push(x + (item.width || 0));
+        }
+        if (!lefts.length) return null;
+        lefts.sort((a, b) => a - b);
+        rights.sort((a, b) => a - b);
+        // Ignore the odd stray mark (a page number or line number far out).
+        const trim = Math.floor(lefts.length * 0.01);
+        return { left: lefts[trim], right: rights[rights.length - 1 - trim] };
+      })
+      .catch(() => null)
+      .then((extent) => {
+        pageTextExtents.set(pageNumber, extent);
+        const parts = getPageParts(pageNumber);
+        if (parts && extent) drawPageComments(pageNumber, parts);
+      });
+    pageTextExtents.set(pageNumber, pending);
+  }
+  return null;
+}
+
+// A sticky fills the margin from just beside the text to a little past the
+// page's edge, in percent of the page so it scales with the zoom.
+const STICKY_GAP = 5;
+const STICKY_HANG = 6;
+const STICKY_MIN = 40;
+const STICKY_MAX = 130;
+
+function getStickyBox(side, viewport, pageNumber) {
+  const [x0, , x1] = viewport.viewBox;
+  const pageWidth = x1 - x0;
+  const extent = getPageTextExtent(pageNumber) || { left: x0 + 54, right: x1 - 54 };
+  let left;
+  let width;
+  if (side === "right") {
+    const start = Math.max(extent.right - x0 + STICKY_GAP, 0);
+    width = Math.min(STICKY_MAX, Math.max(STICKY_MIN, pageWidth + STICKY_HANG - start));
+    left = Math.min(start, pageWidth + STICKY_HANG - STICKY_MIN);
+    if (width === STICKY_MIN) left = pageWidth + STICKY_HANG - STICKY_MIN;
+  } else {
+    const end = Math.min(extent.left - x0 - STICKY_GAP, pageWidth);
+    width = Math.min(STICKY_MAX, Math.max(STICKY_MIN, end + STICKY_HANG));
+    left = Math.max(-STICKY_HANG, end - width);
+    if (width === STICKY_MIN) left = -STICKY_HANG;
+  }
+  return { left: (left / pageWidth) * 100, width: (width / pageWidth) * 100 };
 }
 
 function drawPageComments(pageNumber, parts) {
@@ -777,6 +858,11 @@ function drawPageComments(pageNumber, parts) {
     sticky.dataset.color = annotation.style === "underline" ? "red" : annotation.color;
     sticky.classList.toggle("focused", state.focusedAnnotationId === annotation.id);
     sticky.style.top = `${box.top}%`;
+    const place = getStickyBox(side, parts.viewport, pageNumber);
+    sticky.style.left = `${place.left}%`;
+    sticky.style.width = `${place.width}%`;
+    // Zoomed out, a sticky shrinks with the page and shows only its first lines.
+    sticky.classList.toggle("compact", parts.viewport.scale < 1.25);
     if (editing) {
       sticky.classList.add("editing");
       sticky.append(createCommentEditor(annotation));
@@ -844,6 +930,7 @@ function createCommentEditor(annotation) {
     state.commentEditingId = "";
     const note = field.value.trim();
     if (save && note !== (annotation.note || "")) {
+      await recordUndo();
       await updateAnnotation(annotation.id, { note });
       await reloadAnnotations();
       notifyNotesChanged();
@@ -963,6 +1050,7 @@ async function getSelectedCardId() {
 // In a library paper every highlight and area selection becomes a card, under
 // the card selected in the mind map. Elsewhere it stays a plain annotation.
 async function addAnnotation(input) {
+  await recordUndo();
   const inLibrary = await isInLibrary();
   const card = inLibrary && state.cardMode === "auto" ? { parentId: await getSelectedCardId() } : null;
   const { annotation, node } = await createAnnotation({
@@ -1210,7 +1298,8 @@ window.addEventListener("mouseup", async (event) => {
     if (end && Math.abs(end.x - start.x) > 8 && Math.abs(end.y - start.y) > 8) {
       const [x1, y1] = start.viewport.convertToPdfPoint(start.x * start.scaleX, start.y * start.scaleY);
       const [x2, y2] = start.viewport.convertToPdfPoint(end.x * start.scaleX, end.y * start.scaleY);
-      await addAnnotation({ kind: "area", page: start.pageNumber, rects: [{ page: start.pageNumber, x1, y1, x2, y2 }], text: "" });
+      // An area starts gray; its menu changes the color.
+      await addAnnotation({ kind: "area", color: "gray", page: start.pageNumber, rects: [{ page: start.pageNumber, x1, y1, x2, y2 }], text: "" });
       if (state.areaMode) setAreaMode(false);
     }
     return;
@@ -1317,6 +1406,7 @@ async function showAnnotationMenu(annotation, x, y) {
   const [nodes, inLibrary] = await Promise.all([listMindMapNodes(documentKey), isInLibrary()]);
   const hasCard = nodes.some((node) => node.annotationId === annotation.id);
   const change = async (changes) => {
+    await recordUndo();
     const next = await updateAnnotation(annotation.id, changes);
     await reloadAnnotations();
     notifyNotesChanged();
@@ -1376,12 +1466,43 @@ async function removeAnnotation(annotation, { hasCard } = {}) {
   }
   if (hasCard && !window.confirm("Delete this highlight? Its card, and the cards under it, are deleted too.")) return;
   hidePopovers();
+  await recordUndo();
   if (state.focusedAnnotationId === annotation.id) state.focusedAnnotationId = "";
   if (state.commentEditingId === annotation.id) state.commentEditingId = "";
   await deleteAnnotation(documentKey, annotation.id);
   await syncMindMapPdf(documentKey).catch(() => {});
   await reloadAnnotations();
   notifyNotesChanged();
+}
+
+// ---------------------------------------------------------------- undo
+//
+// ⌘Z (Ctrl+Z) undoes the Reader's own changes: a new highlight or area, a
+// deletion, a color or style change, a comment, a moved range. Each change
+// first keeps the paper's notes as they were. A change from the mind map or
+// another window starts the history over, so an undo never takes it back.
+
+const UNDO_LIMIT = 50;
+const undoStack = [];
+
+async function recordUndo() {
+  const snapshot = await getReaderNotes(documentKey).catch(() => null);
+  if (!snapshot) return;
+  undoStack.push({ nodes: snapshot.nodes || [], annotations: snapshot.annotations || [] });
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+}
+
+async function undoReaderChange() {
+  const snapshot = undoStack.pop();
+  if (!snapshot) return false;
+  hidePopovers();
+  state.commentEditingId = "";
+  await restoreReaderNotes(documentKey, snapshot);
+  await syncMindMapPdf(documentKey).catch(() => {});
+  await reloadAnnotations();
+  await ensureAreaImages();
+  notifyNotesChanged();
+  return true;
 }
 
 function isTypingTarget(target) {
@@ -1522,6 +1643,8 @@ function jumpToAnnotation(annotationId) {
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.documentKey !== documentKey) return;
   if (message.type === MessageType.READER_NOTES_CHANGED && message.source !== "reader") {
+    undoStack.length = 0;
+    loadColorLabels();
     reloadAnnotations().then(ensureAreaImages);
   } else if (message.type === MessageType.READER_JUMP_TO_ANNOTATION) {
     if (!jumpToAnnotation(message.annotationId)) {
@@ -1677,9 +1800,14 @@ document.addEventListener("keydown", (event) => {
       return;
     }
   }
-  if (state.inking && (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
-    event.preventDefault();
-    undoInk();
+  if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "z") {
+    if (state.inking) {
+      event.preventDefault();
+      undoInk();
+    } else if (!isTypingTarget(event.target) && !isTypingTarget(document.activeElement)) {
+      event.preventDefault();
+      undoReaderChange();
+    }
   }
 });
 
