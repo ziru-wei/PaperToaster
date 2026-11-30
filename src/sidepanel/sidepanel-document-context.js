@@ -15,6 +15,7 @@ import {
 } from "../document/load-document.js";
 import { importLocalPdfFromFileUrl } from "../document/local-pdf-import.js";
 import { getStoredDocumentByDocumentKey } from "../storage/document-store.js";
+import { getDocumentMemoryKey } from "../storage/document-key.js";
 import { getLibraryPaperSummary } from "../storage/library-store.js";
 import {
   PARSING_SETTINGS_KEY,
@@ -129,9 +130,24 @@ export function createSidePanelDocumentContext({
         return;
       }
 
+      // A paper read before the parser last changed has no copy for this
+      // version yet: show the earlier copy instead of the empty "light the stove" screen.
+      const earlier = cached ? null : await getEarlierParsedDocument(activeTab.url);
+      if (!isCurrentDocumentRequest(request)) {
+        return;
+      }
+
       if (cached) {
         parseOnArrivalUrls.delete(activeTab.url);
         await renderDocumentIfCurrent(cached, request);
+      } else if (earlier) {
+        parseOnArrivalUrls.delete(activeTab.url);
+        await renderDocumentIfCurrent(earlier, request);
+        // With auto-parse on, bring it up to the current parser in the background.
+        const parsingSettings = await getParsingSettings();
+        if (parsingSettings.autoParse && isCurrentDocumentRequest(request)) {
+          void loadPdf({ bypassCache: false });
+        }
       } else {
         await renderDocumentIfCurrent(null, request, { preserveConversationView: true });
         const parsingSettings = await getParsingSettings();
@@ -716,6 +732,15 @@ async function sendMessage(message) {
     throw new Error(response?.error || "Extension request failed.");
   }
   return response;
+}
+
+// The newest parsed copy of this paper from any parser version, or null.
+async function getEarlierParsedDocument(url) {
+  const documentKey = getDocumentMemoryKey(url);
+  if (!documentKey) return null;
+  const document = await getStoredDocumentByDocumentKey(documentKey).catch(() => null);
+  const hasText = Array.isArray(document?.pages) && document.pages.some((page) => page?.text?.trim());
+  return hasText || document?.markdown?.trim() ? document : null;
 }
 
 async function getActiveTab() {
