@@ -93,8 +93,10 @@ export function createSidePanelDocumentContext({
     let nextTab = null;
     try {
       nextTab = await getActiveTab();
-    } catch (error) {
-      showError(error.message);
+    } catch {
+      // No browser tab to follow for a moment (the panel's own window has
+      // focus, a tab is still opening): keep what the panel shows, quietly.
+      if (!currentDocument && !pinnedView) renderIdleState(true);
       return;
     }
     if (pinnedView) {
@@ -835,7 +837,9 @@ async function getEarlierParsedDocument(url) {
 }
 
 async function getActiveTab() {
-  const tab = await queryActiveTab();
+  const found = await queryActiveTab();
+  // A tab still opening has only its pending address.
+  const tab = found && !found.url && found.pendingUrl ? { ...found, url: found.pendingUrl } : found;
   if (!tab?.id || !tab.url) {
     throw new Error("No active browser tab found.");
   }
@@ -866,8 +870,10 @@ async function queryActiveTab() {
     const linkedWindow = await getLinkedBrowserWindow({ populate: true });
     return linkedWindow?.tabs?.find((tab) => tab.active) || null;
   }
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  return tab;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+  if (tab) return tab;
+  const [lastFocusedTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  return lastFocusedTab || null;
 }
 
 function getSelectedParserId() {

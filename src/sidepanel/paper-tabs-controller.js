@@ -3,15 +3,18 @@
 //
 // - When the main view shows a paper, its tab comes to the front (or opens).
 // - Clicking another tab shows that paper in the panel; the main view stays.
+// - A double click also brings the paper up in the main view.
+// - A short line on top marks tabs whose paper is open in a browser tab.
 // - Tabs close with their × or a middle click. Past MAX_TABS, the tab used
 //   longest ago closes to make room.
 
 const STORAGE_KEY = "paperToasterPanelTabsV1";
 export const MAX_PAPER_TABS = 8;
 
-export function createPaperTabsController({ container, onSelect, onClose }) {
+export function createPaperTabsController({ container, onSelect, onClose, onOpenInMainView }) {
   let tabs = readStoredTabs();
   let activeKey = "";
+  let openInBrowser = new Set();
 
   container.setAttribute("role", "tablist");
   container.setAttribute("aria-label", "Open papers");
@@ -26,6 +29,12 @@ export function createPaperTabsController({ container, onSelect, onClose }) {
       return;
     }
     select(documentKey);
+  });
+  container.addEventListener("dblclick", (event) => {
+    const tabElement = event.target.closest(".paper-tab");
+    if (!tabElement || event.target.closest(".paper-tab-close")) return;
+    const tab = tabs.find((item) => item.documentKey === tabElement.dataset.documentKey);
+    if (tab) onOpenInMainView?.({ ...tab });
   });
   // A middle click closes a tab, as in the browser.
   container.addEventListener("auxclick", (event) => {
@@ -87,6 +96,14 @@ export function createPaperTabsController({ container, onSelect, onClose }) {
     const key = String(documentKey || "");
     activeKey = tabs.some((tab) => tab.documentKey === key) ? key : "";
     render();
+  }
+
+  // Which papers are open in browser tabs (a Set of document keys).
+  function setOpenInBrowser(keys) {
+    openInBrowser = new Set(keys || []);
+    for (const element of container.querySelectorAll(".paper-tab")) {
+      element.classList.toggle("open-in-browser", openInBrowser.has(element.dataset.documentKey));
+    }
   }
 
   function updateTitle(documentKey, title) {
@@ -157,6 +174,7 @@ export function createPaperTabsController({ container, onSelect, onClose }) {
     const element = document.createElement("div");
     element.className = "paper-tab";
     element.classList.toggle("active", isActive);
+    element.classList.toggle("open-in-browser", openInBrowser.has(tab.documentKey));
     element.dataset.documentKey = tab.documentKey;
 
     const label = document.createElement("button");
@@ -192,6 +210,7 @@ export function createPaperTabsController({ container, onSelect, onClose }) {
   return {
     open,
     setActive,
+    setOpenInBrowser,
     updateTitle,
     remove,
     close,

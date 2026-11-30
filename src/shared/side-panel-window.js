@@ -22,8 +22,31 @@ export function isPoppedOutSidePanel() {
 }
 
 // The normal browser window the popped-out panel is linked to: the one last focused.
+// While the panel's own window has focus, getLastFocused can come back empty or
+// with that window, so fall back to the normal window focused before it, then to any.
+let lastNormalWindowId = null;
+try {
+  chrome.windows?.onFocusChanged?.addListener(async (windowId) => {
+    if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+    const focused = await chrome.windows.get(windowId).catch(() => null);
+    if (focused?.type === "normal") lastNormalWindowId = windowId;
+  });
+} catch {
+  // Not an extension page.
+}
+
 export async function getLinkedBrowserWindow({ populate = false } = {}) {
-  return chrome.windows.getLastFocused({ populate, windowTypes: ["normal"] }).catch(() => null);
+  const lastFocused = await chrome.windows.getLastFocused({ populate, windowTypes: ["normal"] }).catch(() => null);
+  if (lastFocused?.type === "normal") {
+    lastNormalWindowId = lastFocused.id;
+    return lastFocused;
+  }
+  if (Number.isInteger(lastNormalWindowId)) {
+    const remembered = await chrome.windows.get(lastNormalWindowId, { populate }).catch(() => null);
+    if (remembered?.type === "normal") return remembered;
+  }
+  const windows = await chrome.windows.getAll({ populate, windowTypes: ["normal"] }).catch(() => []);
+  return windows.find((item) => item.focused) || windows[0] || null;
 }
 
 // New tabs opened from the popped-out panel belong in that browser window, not the panel's own.

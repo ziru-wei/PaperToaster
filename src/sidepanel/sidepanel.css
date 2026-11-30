@@ -4630,3 +4630,17 @@ body.has-paper-tabs header {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* The paper is open in a browser tab: a short dark line on top of its tab. */
+.paper-tab.open-in-browser::after {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+  background: #1f1f1f;
+  content: "";
+  transform: translateX(-50%);
+  pointer-events: none;
+}

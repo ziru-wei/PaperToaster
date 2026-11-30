@@ -120,6 +120,18 @@ async function focusTab(tab) {
   await chrome.tabs.update(tab.id, { active: true });
 }
 
+// The papers open in browser tabs right now, by document key.
+export async function getOpenPaperDocumentKeys() {
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  const keys = new Set();
+  for (const tab of tabs) {
+    if (!isUsableBrowserTab(tab)) continue;
+    const key = getDocumentMemoryKey(getTabPaperUrl(tab));
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
 function isUsableBrowserTab(tab) {
   const url = tab?.url || tab?.pendingUrl || "";
   return Number.isInteger(tab?.id) && (Boolean(normalizeOpenableUrl(url)) || isReaderUrl(url));
