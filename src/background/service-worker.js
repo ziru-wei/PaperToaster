@@ -1,4 +1,5 @@
 import { MessageType } from "../shared/messages.js";
+import { registerVideoEmbedReferer } from "../shared/video-embed.js";
 import { registerGoogleSync, handleGoogleSyncMessage } from "../sync/google-sync.js";
 import { getComparisonSettings } from "../storage/comparison-settings-store.js";
 import { openExtensionPageInExistingTab } from "../browser/open-paper-tab.js";
@@ -26,6 +27,7 @@ const LIBRARY_PAPER_CONTEXT_KEY = "libraryPaperContext";
 const selectionsByTab = new Map();
 registerGoogleSync();
 registerReaderTakeover();
+void registerVideoEmbedReferer();
 registerSidePanelPopout();
 let fallbackLibraryPaperContext = null;
 

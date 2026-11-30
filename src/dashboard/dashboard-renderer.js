@@ -1,3 +1,4 @@
+import { normalizePaperVideoUrl, parseVideoUrl } from "../shared/video-embed.js";
 import { attachShortNoteEditor } from "./short-note-editor.js";
 import {
   createPaperCheckboxControl,
@@ -89,6 +90,7 @@ export function renderPaperList({
   onRenamePaperGroup,
   onDeletePaperGroup,
   onUpdatePaperShortNote,
+  onUpdatePaperVideoUrl,
   onUpdateViewProperties,
   onSortByProperty,
   labelSettings = { columns: [{ id: DEFAULT_LABEL_COLUMN_ID, name: "Label" }], colors: {} },
@@ -175,6 +177,7 @@ export function renderPaperList({
       onRenamePaperGroup,
       onDeletePaperGroup,
       onUpdatePaperShortNote,
+      onUpdatePaperVideoUrl,
       groupOptions,
       libraryView,
       paperView,
@@ -1369,6 +1372,7 @@ function createPaperCard({
   onRenamePaperGroup,
   onDeletePaperGroup,
   onUpdatePaperShortNote,
+  onUpdatePaperVideoUrl,
   groupOptions,
   libraryView,
   paperView,
@@ -1632,6 +1636,8 @@ function createPropertyContent(propertyId, {
       return createMessagesValue(activityMessageCount);
     case "shortNote":
       return paper.shortNote || "";
+    case "video":
+      return createVideoLink(paper.videoUrl, compact);
     case "savedAsk":
       return preview?.savedAsk || "";
     case "added":
@@ -1654,6 +1660,23 @@ function createPropertyContent(propertyId, {
     default:
       return "";
   }
+}
+
+// A card shows a small "Video" link; the list cell shows the address itself.
+function createVideoLink(value, compact) {
+  const href = normalizePaperVideoUrl(value);
+  if (!href) return "";
+  if (!compact) return href;
+  const video = parseVideoUrl(href);
+  const link = document.createElement("a");
+  link.className = "paper-card-video-link";
+  link.href = video?.watchUrl || href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.addEventListener("click", (event) => event.stopPropagation());
+  link.addEventListener("pointerdown", (event) => event.stopPropagation());
+  link.append(createPaperPropertyIcon("video", "paper-card-property-icon"), "Video");
+  return link;
 }
 
 function formatAuthors(authors, compact) {
@@ -2325,6 +2348,7 @@ function createPaperListRow({
   onRenamePaperGroup,
   onDeletePaperGroup,
   onUpdatePaperShortNote,
+  onUpdatePaperVideoUrl,
   groupOptions,
   libraryView
 }) {
@@ -2370,6 +2394,19 @@ function createPaperListRow({
       const noteCell = createShortNoteCell(paper, onUpdatePaperShortNote);
       noteCell.classList.toggle("wrap", isPaperPropertyWrapped(property, PAPER_VIEW.LIST));
       row.append(noteCell);
+      return;
+    }
+    if (property.id === "video") {
+      const videoCell = createInlineTextCell({
+        paper,
+        editKey: "video",
+        className: "paper-list-cell-video paper-column-text-cell",
+        value: paper.videoUrl || "",
+        placeholder: "Video link",
+        maxLength: 2000,
+        onSave: (text) => onUpdatePaperVideoUrl?.(paper, text)
+      });
+      row.append(videoCell);
       return;
     }
     const textColumnId = getPaperPropertyLabelColumnId(property.id);
@@ -2729,7 +2766,7 @@ function normalizeTitleForDisplay(title) {
 
 function isCardActionIgnored(target) {
   return Boolean(target?.closest?.(
-    ".paper-star, .paper-group-control, .paper-short-note-input, .paper-short-note-editable, .paper-list-cell-shortNote, .paper-card-property-shortNote, .paper-select-checkbox"
+    ".paper-star, .paper-group-control, .paper-short-note-input, .paper-short-note-editable, .paper-list-cell-shortNote, .paper-card-property-shortNote, .paper-select-checkbox, .paper-list-cell-video, .paper-card-video-link"
   ));
 }
 
@@ -2830,6 +2867,7 @@ function getRecordPropertyValue(record, propertyId) {
     case "venue": return abbreviateVenue(metadata?.venue);
     case "citations": return Number.isFinite(metadata?.citationCount) ? metadata.citationCount : null;
     case "shortNote": return paper.shortNote || "";
+    case "video": return paper.videoUrl || "";
     case "label": return getPaperLabels(paper, DEFAULT_LABEL_COLUMN_ID)[0] || "";
     case "savedAsk": return preview?.savedAsk || "";
     case "messages": return Number(paper.messageCount) || 0;

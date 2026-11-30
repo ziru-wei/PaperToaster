@@ -26,6 +26,8 @@ export const PAPER_PROPERTIES = [
   { id: "venue", label: "Venue", icon: "landmark", width: 160, minWidth: 40, options: ["iconOnly", "wrap"], sortType: "text" },
   { id: "citations", label: "Citations", icon: "quote", width: 84, minWidth: 40, sortType: "number", options: ["iconOnly"] },
   { id: "shortNote", label: "Short note", icon: "sticky-note", width: 260, minWidth: 60, options: ["iconOnly", "wrap"], sortType: "text" },
+  // A link the user pastes (usually a YouTube talk); played in the note panel and on the map.
+  { id: "video", label: "Video", icon: "video", width: 160, minWidth: 40, options: ["iconOnly"], sortType: "text" },
   { id: "label", label: "Label", icon: "tag", width: 120, minWidth: 40, sortType: "text", options: ["iconOnly"] },
   { id: "savedAsk", label: "Saved ask", icon: "message-circle-question", width: 260, minWidth: 60, options: ["iconOnly", "wrap"], sortType: "text" },
   { id: "messages", label: "Messages", icon: "messages-square", width: 108, minWidth: 40, sortType: "number", options: ["iconOnly"] },
@@ -108,6 +110,7 @@ const PAPER_PROPERTY_FILTER_TYPES = {
   venue: FILTER_TYPE.TEXT,
   citations: FILTER_TYPE.NUMBER,
   shortNote: FILTER_TYPE.TEXT,
+  video: FILTER_TYPE.TEXT,
   label: FILTER_TYPE.MULTI_SELECT,
   savedAsk: FILTER_TYPE.TEXT,
   messages: FILTER_TYPE.NUMBER,

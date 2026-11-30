@@ -12,6 +12,7 @@ import {
   setLibraryPaperGroup,
   setLibraryPaperLabels,
   setLibraryPaperShortNote,
+  setLibraryPaperVideoUrl,
   setLibraryPaperStarred,
   splitLibraryColumnTextIntoLabels
 } from "../storage/library-store.js";
@@ -1062,6 +1063,7 @@ function getPaperFilterValue(paper, propertyId) {
     case "venue": return abbreviateVenue(metadata?.venue) || "";
     case "citations": return Number.isFinite(metadata?.citationCount) ? metadata.citationCount : null;
     case "shortNote": return paper.shortNote || "";
+    case "video": return paper.videoUrl || "";
     case "savedAsk": return preview?.savedAsk || "";
     case "messages": return (Number(paper.messageCount) || 0) + (state.comparisonMessageCountByDocumentKey.get(paper.documentKey) || 0);
     case "added": return Number(paper.parsedAt) || null;
@@ -1236,6 +1238,7 @@ function renderPapers() {
     onChangePaperColumnValues: changePaperColumnValues,
     boardOrganizeBy: state.boardOrganizeBy,
     onUpdatePaperShortNote: updatePaperShortNote,
+    onUpdatePaperVideoUrl: updatePaperVideoUrl,
     onUpdateViewProperties: updateViewProperties,
     onSortByProperty: (propertyId, direction, kind) => {
       sortByProperty(propertyId, direction, kind).catch((error) => {
@@ -1575,6 +1578,12 @@ async function deleteLabelColumn(columnId) {
 
 async function updatePaperGroup(paper, group) {
   await setLibraryPaperGroup(paper.documentKey, group, paper, { scope: state.libraryView });
+  notifyPaperActivityChanged(paper.documentKey);
+  await refreshRecords();
+}
+
+async function updatePaperVideoUrl(paper, videoUrl) {
+  await setLibraryPaperVideoUrl(paper.documentKey, videoUrl, paper);
   notifyPaperActivityChanged(paper.documentKey);
   await refreshRecords();
 }

@@ -1,3 +1,4 @@
+import { normalizePaperVideoUrl } from "../shared/video-embed.js";
 import { getLocalPdfHashFromDocumentKey, getLocalPdfViewerUrl } from "./document-key.js";
 import {
   DEFAULT_LABEL_COLUMN_ID,
@@ -217,6 +218,44 @@ export async function getLibraryPaperShortNote(documentKey) {
     db.transaction(PAPER_STORE, "readonly").objectStore(PAPER_STORE).get(normalizedDocumentKey)
   );
   return normalizePaperShortNote(paper?.shortNote);
+}
+
+// A paper's video link (say, its talk on YouTube), entered by the user. It
+// lives on the paper record as `videoUrl`, so it syncs with the paper.
+export { normalizePaperVideoUrl };
+
+export async function setLibraryPaperVideoUrl(documentKey, videoUrl, fallback = {}) {
+  const normalizedDocumentKey = String(documentKey || "").trim();
+  if (!normalizedDocumentKey) return "";
+  const db = await openPaperDatabase();
+  const normalized = normalizePaperVideoUrl(videoUrl);
+  const existing = await requestToPromise(
+    db.transaction(PAPER_STORE, "readonly").objectStore(PAPER_STORE).get(normalizedDocumentKey)
+  );
+  if (normalizePaperVideoUrl(existing?.videoUrl) === normalized) return normalized;
+  const now = Date.now();
+  const transaction = db.transaction(PAPER_STORE, "readwrite");
+  transaction.objectStore(PAPER_STORE).put({
+    ...(existing || {}),
+    documentKey: normalizedDocumentKey,
+    canonicalUrl: existing?.canonicalUrl || fallback.canonicalUrl || "",
+    title: existing?.title || fallback.title || "",
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+    videoUrl: normalized
+  });
+  await transactionDone(transaction);
+  return normalized;
+}
+
+export async function getLibraryPaperVideoUrl(documentKey) {
+  const normalizedDocumentKey = String(documentKey || "").trim();
+  if (!normalizedDocumentKey) return "";
+  const db = await openPaperDatabase();
+  const paper = await requestToPromise(
+    db.transaction(PAPER_STORE, "readonly").objectStore(PAPER_STORE).get(normalizedDocumentKey)
+  );
+  return normalizePaperVideoUrl(paper?.videoUrl);
 }
 
 // Short notes can span lines (Shift+Enter) and hold "- " bullets.
@@ -455,6 +494,7 @@ function createPaperSummary({ paper, document, threads }) {
     title: paper.title || document?.title || "Untitled paper",
     citationShortName: paper.citationShortName || "",
     shortNote: normalizePaperShortNote(paper.shortNote).trim(),
+    videoUrl: normalizePaperVideoUrl(paper.videoUrl),
     canonicalUrl,
     domain: getDomain(canonicalUrl),
     hasMarkdown: Boolean(document?.markdown),
