@@ -34,11 +34,13 @@ import {
 import { PAPER_METADATA_STORE, openPaperDatabase, requestToPromise } from "../storage/paper-database.js";
 import { createVideoEmbed, normalizePaperVideoUrl } from "../shared/video-embed.js";
 import { abbreviateVenue } from "../dashboard/venue-abbreviation.js";
+import { attachShortNoteEditor } from "../dashboard/short-note-editor.js";
 
 export const NOTE_PANEL_PROPERTIES_KEY = "notePanelPropertiesV1";
 
 // Label columns join as "column:<id>" after the bibliographic rows.
 const FIXED_PROPERTIES = [
+  { id: "shortNote", label: "Short note", icon: "sticky-note" },
   { id: "authors", label: "Authors", icon: "users" },
   { id: "year", label: "Year", icon: "calendar" },
   { id: "venue", label: "Venue", icon: "landmark" },
@@ -60,8 +62,10 @@ let visibility = null;
 
 // `documentKey`: the paper shown. Returns the panel element, filled from the
 // last known values right away and refreshed from storage.
-export function createPaperPropertiesPanel({ documentKey, onError } = {}) {
-  const panel = document.createElement("section");
+// `shortNote` / `onShortNoteCommit(text)`: the short note row, saved by the
+// notebook's owner like the rest of the paper's note.
+export function createPaperPropertiesPanel({ documentKey, shortNote = "", onShortNoteCommit, onError } = {}) {
+  const panel = document.createElement("div");
   panel.className = "note-properties";
   panel.setAttribute("aria-label", "Paper properties");
   if (!documentKey) {
@@ -70,11 +74,20 @@ export function createPaperPropertiesPanel({ documentKey, onError } = {}) {
   }
   // Panels dropped by an earlier render of the notebook are let go.
   for (const old of [...panels]) if (old.loaded && !old.panel.isConnected) panels.delete(old);
-  const entry = { panel, documentKey, onError, menuOpen: false, loaded: false };
+  const entry = { panel, documentKey, shortNote, onShortNoteCommit, onError, menuOpen: false, loaded: false };
   panels.add(entry);
   if (cache.has(documentKey)) renderPanel(entry);
   void reload(entry);
   return panel;
+}
+
+// The short note changed elsewhere: show it unless it is being typed in.
+export function updatePanelShortNote(container, shortNote) {
+  for (const entry of panels) {
+    if (!container.contains(entry.panel) || entry.shortNote === shortNote) continue;
+    entry.shortNote = shortNote;
+    renderPanel(entry);
+  }
 }
 
 // Called when the paper changed elsewhere (the Library, another view).
@@ -156,7 +169,7 @@ function renderPanel(entry) {
   }
   panel.hidden = false;
   // A row being typed in keeps its caret: wait for it to finish.
-  if (panel.querySelector(".note-property-input")) return;
+  if (panel.querySelector(".note-property-input, .paper-short-note-editable.editing")) return;
   const properties = getProperties(data);
   const rows = properties.filter((property) => isShown(property.id)).map((property) => createRow(entry, data, property));
   const hidden = properties.filter((property) => !isShown(property.id));
@@ -212,6 +225,8 @@ function fillValue(entry, data, property, value) {
   const { paper, metadata } = data;
   const text = (content) => (content ? (value.textContent = content) : setEmpty(value));
   switch (property.id) {
+    case "shortNote":
+      return fillShortNote(entry, value);
     case "authors":
       return text((metadata?.authors || []).filter(Boolean).join(", "));
     case "year":
@@ -242,6 +257,29 @@ function fillValue(entry, data, property, value) {
       if (property.column) return value.append(createColumnControl(entry, data, property.column));
       return setEmpty(value);
   }
+}
+
+// Edited in place with the Library's editor: Enter saves, Shift+Enter adds a
+// line, "- " makes a bullet, Tab nests it.
+function fillShortNote(entry, value) {
+  value.classList.add("editable", "note-property-short-note");
+  const text = document.createElement("span");
+  text.className = "note-property-short-note-text";
+  value.append(text);
+  const editor = attachShortNoteEditor(text, {
+    value: entry.shortNote,
+    placeholder: "Add a short note",
+    maxLength: 500,
+    onSave: (next) => {
+      entry.shortNote = next;
+      return entry.onShortNoteCommit?.(next);
+    }
+  });
+  // A click anywhere in the value edits, not only on the text.
+  value.addEventListener("click", (event) => {
+    if (event.target === text || editor.isEditing()) return;
+    editor.startEditing();
+  });
 }
 
 function createLink(href, label) {

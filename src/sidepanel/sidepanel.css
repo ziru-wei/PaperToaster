@@ -2296,60 +2296,6 @@ body.comparative-mode .conversation-thread:not(.comparison-empty-thread) {
   pointer-events: none;
 }
 
-.saved-paper-short-note-callout {
-  display: flex;
-  flex: none;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 0 0 16px;
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: rgba(163, 163, 163, 0.06);
-  transition: background 120ms ease;
-}
-
-.saved-paper-short-note-callout:focus-within {
-  background: rgba(163, 163, 163, 0.09);
-}
-
-.saved-paper-short-note-icon {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  margin-top: 2.5px;
-  color: #a3a3a3;
-  background: currentColor;
-  mask: url("../assets/icons/sticky-note.svg") center / contain no-repeat;
-  -webkit-mask: url("../assets/icons/sticky-note.svg") center / contain no-repeat;
-}
-
-/* Grows with its text, so a one-line summary takes one line. It is plain text
-   in the callout: the panel-wide textarea and textarea:focus glass styles
-   (border, shadow, blur) are reset here, and the type matches the note body. */
-.saved-paper-short-note,
-.saved-paper-short-note:focus {
-  box-sizing: border-box;
-  display: block;
-  field-sizing: content;
-  min-width: 0;
-  min-height: 1lh;
-  flex: 1 1 auto;
-  /* A small inset keeps glyph overhangs and descenders from clipping at the box edge. */
-  margin: -1px -2px -3px;
-  border: 0;
-  border-radius: 0;
-  padding: 1px 2px 3px;
-  background: transparent;
-  box-shadow: none;
-  outline: 0;
-  overflow: hidden;
-  resize: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  transition: none;
-}
-
-.saved-paper-short-note,
 .saved-paper-user-note-input {
   color: rgba(1, 1, 1, 0.767);
   font-family: inherit;
@@ -2357,11 +2303,6 @@ body.comparative-mode .conversation-thread:not(.comparison-empty-thread) {
   font-weight: 450;
   letter-spacing: normal;
   line-height: 1.45;
-}
-
-.saved-paper-short-note::placeholder {
-  color: #a3a3a3;
-  opacity: 1;
 }
 
 .saved-paper-user-note > .saved-paper-user-note-input,
@@ -4288,38 +4229,42 @@ body.ai-mini-resizing {
   user-select: none;
 }
 
-/* ---- The paper's properties at the top of the note panel (Notion-style rows) ---- */
+/* ---- The paper's properties at the top of the note panel (Notion-style rows) ----
+   They sit on the header's background, edge to edge, as part of the heading. */
 .note-properties {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 1px;
-  margin: 0 0 12px;
-  font-size: 12.5px;
-  line-height: 1.4;
+  gap: 0;
+  /* Out to the note's edges (its padding), then the rows line up with the note's text. */
+  margin: -24px calc(-28px - var(--sidepanel-page-right-padding)) 14px calc(-28px - var(--sidepanel-page-left-padding));
+  padding: 2px calc(24px + var(--sidepanel-page-right-padding)) 6px calc(24px + var(--sidepanel-page-left-padding));
+  background: #eeeeef7a;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .note-property {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(84px, 120px) minmax(0, 1fr) 22px;
+  grid-template-columns: minmax(76px, 96px) minmax(0, 1fr) 20px;
   align-items: start;
-  gap: 8px;
-  min-height: 28px;
+  gap: 6px;
+  min-height: 22px;
   border-radius: 4px;
-  padding: 0 2px;
+  padding: 0;
 }
 
 .note-property:hover {
-  background: rgba(163, 163, 163, 0.07);
+  background: rgba(130, 130, 130, 0.08);
 }
 
 .note-property-name {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 6px;
-  padding: 5px 4px;
+  gap: 5px;
+  padding: 3px 4px;
   color: #8a8a8a;
 }
 
@@ -4330,8 +4275,8 @@ body.ai-mini-resizing {
 }
 
 .note-property-icon {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   flex: none;
   background: currentColor;
   mask: center / contain no-repeat;
@@ -4340,7 +4285,7 @@ body.ai-mini-resizing {
 
 .note-property-value {
   min-width: 0;
-  padding: 5px 4px;
+  padding: 3px 4px;
   color: #3f3f3f;
   overflow-wrap: anywhere;
 }
@@ -4351,6 +4296,23 @@ body.ai-mini-resizing {
 
 .note-property-value.editable {
   cursor: text;
+}
+
+/* The short note, edited where it stands (Shift+Enter for a new line). */
+.note-property-short-note-text {
+  white-space: pre-wrap;
+  outline: none;
+  caret-color: currentColor;
+}
+
+.note-property-short-note-text.empty::before {
+  color: rgba(82, 82, 82, 0.36);
+  content: attr(data-placeholder);
+}
+
+.note-property-short-note-text.editing.empty::before,
+.note-property-short-note-text.editing:not(:empty)::before {
+  content: none;
 }
 
 .note-property-value .paper-group-control,
@@ -4407,11 +4369,11 @@ body.ai-mini-resizing {
 /* Hide a row: an eye that shows on hover. */
 .note-property-hide {
   display: inline-flex;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   align-items: center;
   justify-content: center;
-  margin-top: 3px;
+  margin-top: 1px;
   border: 0;
   border-radius: 4px;
   padding: 0;
@@ -4450,7 +4412,7 @@ body.ai-mini-resizing {
 .note-properties-add-button {
   border: 0;
   border-radius: 4px;
-  padding: 4px 6px;
+  padding: 3px 4px;
   color: #a3a3a3;
   background: transparent;
   font: inherit;
@@ -4478,7 +4440,7 @@ body.ai-mini-resizing {
 }
 
 .note-properties-video {
-  margin-top: 8px;
+  margin: 4px 4px 2px;
 }
 
 .note-properties-video .paper-video-link {
@@ -4644,4 +4606,24 @@ body.has-paper-tabs header {
   content: "";
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+/* The panel-wide button size does not apply to the property rows' small controls. */
+.note-property-hide,
+.note-properties-add-button,
+.note-property-star,
+.note-property .paper-group-button {
+  min-height: 0;
+}
+
+/* The notebook runs edge to edge under the header, like the map, so its
+   property rows can share the header's background across the full width;
+   the note's own text keeps its place. */
+.workspace > .notebook-pane {
+  margin: 0 calc(0px - var(--sidepanel-page-right-padding)) 0 calc(0px - var(--sidepanel-page-left-padding));
+}
+
+.notebook-pane .saved-paper-user-note {
+  padding-right: calc(28px + var(--sidepanel-page-right-padding));
+  padding-left: calc(28px + var(--sidepanel-page-left-padding));
 }
