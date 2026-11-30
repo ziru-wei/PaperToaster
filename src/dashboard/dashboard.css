@@ -3074,3 +3074,18 @@ body.paper-list-resizing {
 .paper-card:focus-within .paper-card-property-shortNote.empty {
   opacity: 1;
 }
+
+/* A card's video link: a small icon + "Video" in the footer. */
+.paper-card-video-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #737373;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.paper-card-video-link:hover {
+  color: #262626;
+  text-decoration: underline;
+}
