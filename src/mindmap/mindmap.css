@@ -1250,3 +1250,25 @@ section.kanban-column.drop-after {
   border-style: dashed;
   background: transparent;
 }
+
+/* An embedded video: grabbed by the strip above the player. */
+.mindmap-card[data-kind="video"] {
+  max-width: none;
+}
+
+.mindmap-video-strip {
+  padding: 1px 2px 3px;
+  color: #8a8a8a;
+  font-size: 10px;
+  cursor: grab;
+}
+
+.mindmap-card .mindmap-card-video {
+  max-width: none;
+}
+
+/* While cards move or a corner resizes, players don't take the pointer. */
+.mindmap-panel.dragging iframe,
+.mindmap-panel.resizing iframe {
+  pointer-events: none;
+}
