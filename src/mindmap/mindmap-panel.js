@@ -1679,10 +1679,22 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   async function groupSelected() {
     if (!state.inLibrary) return;
-    const ids = sortByPlace(getActionIds().filter((id) => id !== ROOT_ID && state.nodes.some((node) => node.id === id)));
+    // Every selected card joins, whatever its level, in the tree or floating
+    // (a card under another selected card too).
+    const ids = sortByPlace([...state.selected].filter((id) => id !== ROOT_ID && state.nodes.some((node) => node.id === id)));
     if (!ids.length) return;
     const byId = new Map(state.nodes.map((node) => [node.id, node]));
-    const first = byId.get(ids[0]);
+    const memberIds = new Set(ids);
+    // The group takes the place of the first card not under another member
+    // (so it never ends up under one of its own members).
+    const hasSelectedAncestor = (node) => {
+      for (let parent = byId.get(node.parentId); parent; parent = byId.get(parent.parentId)) {
+        if (memberIds.has(parent.id)) return true;
+        if (parent.parentId === parent.id) break;
+      }
+      return false;
+    };
+    const first = byId.get(ids.find((id) => !hasSelectedAncestor(byId.get(id))) || ids[0]);
     const now = Date.now();
     const box = state.layout?.boxes.get(first.id);
     // The group takes the first card's place: floating where it floats, or
@@ -1692,7 +1704,6 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       : { ...createFloatingNode({ documentKey: state.documentKey, x: 0, y: 0, now }), floating: false, parentId: first.parentId || "", order: first.order, side: first.side, dy: first.dy || 0, dx: first.dx || 0 };
     const group = { ...base, isGroup: true, x: isFloating(first) ? base.x : undefined, y: isFloating(first) ? base.y : undefined };
     const putNodes = [group];
-    const memberIds = new Set(ids);
     ids.forEach((id, index) => {
       putNodes.push({ ...byId.get(id), parentId: group.id, groupedIn: group.id, floating: false, order: index + 1, dy: 0, dx: 0, updatedAt: now });
     });
