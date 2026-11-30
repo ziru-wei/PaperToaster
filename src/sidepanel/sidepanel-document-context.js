@@ -84,12 +84,26 @@ export function createSidePanelDocumentContext({
 
   async function refreshState() {
     let request = null;
+    let nextTab = null;
+    try {
+      nextTab = await getActiveTab();
+    } catch (error) {
+      showError(error.message);
+      return;
+    }
+    // The main view moved to a page that is not a paper (and not the dashboard):
+    // the panel stays on the paper it shows.
+    if (currentDocument && !isReadingDashboardTab(nextTab) && !canLoadDocumentFromTab(nextTab)) {
+      activeTab = nextTab;
+      return;
+    }
+
     setBusy(elements.reloadPdf, true);
     renderContextReady(false);
     clearError();
 
     try {
-      activeTab = await getActiveTab();
+      activeTab = nextTab;
       renderTab(activeTab);
       request = beginDocumentRequest(activeTab);
       renderIdleState(false);
