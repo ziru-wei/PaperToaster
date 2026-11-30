@@ -3099,3 +3099,8 @@ body.paper-list-resizing {
   color: #262626;
   text-decoration: underline;
 }
+
+/* While a note is typed in, its placeholder steps aside: only what is typed shows. */
+.paper-short-note-cell .paper-short-note-text.editing::before {
+  content: none;
+}
