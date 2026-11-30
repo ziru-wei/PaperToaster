@@ -63,7 +63,7 @@ export function createSidePanelDocumentContext({
     loadPdf({ bypassCache: true });
   });
   elements.downloadPaperArtifacts.addEventListener("click", downloadCurrentParserArtifacts);
-  elements.openPaperUrl.addEventListener("click", openCurrentPaperUrl);
+  elements.openPaperUrl?.addEventListener("click", openCurrentPaperUrl);
   elements.documentTitle.addEventListener("input", updateManualDocumentTitle);
 
   function start() {
@@ -542,7 +542,7 @@ export function createSidePanelDocumentContext({
 
   function renderPaperUrl(url) {
     currentPaperUrl = normalizeOpenableUrl(url);
-    elements.openPaperUrl.disabled = !currentPaperUrl;
+    if (elements.openPaperUrl) elements.openPaperUrl.disabled = !currentPaperUrl;
   }
 
   async function openCurrentPaperUrl() {

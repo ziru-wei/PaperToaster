@@ -5,7 +5,6 @@ export function getSidePanelElements(root = document) {
     headerMoreButton: root.querySelector("#headerMoreButton"),
     headerMoreMenu: root.querySelector("#headerMoreMenu"),
     openDashboard: root.querySelector("#openDashboard"),
-    openPaperUrl: root.querySelector("#openPaperUrl"),
     documentStar: root.querySelector("#documentStar"),
     documentLabel: root.querySelector("#documentLabel"),
     documentTitle: root.querySelector("#documentTitle"),

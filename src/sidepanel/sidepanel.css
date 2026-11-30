@@ -328,9 +328,10 @@ body.comparison-empty-mode header {
   white-space: nowrap;
 }
 
+/* The star sits under the dashboard button, in the same column. */
 .paper-meta-row .document-star {
-  width: var(--header-leading-control-size);
-  min-width: var(--header-leading-control-size);
+  width: 26px;
+  min-width: 26px;
   min-height: 20px;
   margin-left: 0;
 }
