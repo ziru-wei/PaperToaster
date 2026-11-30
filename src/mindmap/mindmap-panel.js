@@ -8,7 +8,8 @@
 // paper, one column per highlight color.
 
 import { MessageType } from "../shared/messages.js";
-import { TO_READ_PUSHED_KEY } from "../sync/to-read-export.js";
+import { TO_READ_PUSHED_KEY, getReferenceLink } from "../sync/to-read-export.js";
+import { TO_READ_REFERENCES_KEY, listCheckedReferences } from "../storage/to-read-references.js";
 import { attachInkWriting, createInkBar, createInkSurface, decodePoints, encodePoints, normalizeStrokes, paintStrokes, strokeHit } from "../ink/ink.js";
 import {
   ANNOTATION_DRAG_TYPE,
@@ -50,9 +51,13 @@ const KANBAN_ORDER_KEY = "mindMapKanbanOrderV1";
 // What Kanban cards show besides the quote: their map card's title, their comment.
 const KANBAN_DISPLAY_KEY = "mindMapKanbanDisplayV1";
 // Kanban columns: the four highlight colors, then red underlines.
+// The heading colors (purple, lavender) have no column; the last column
+// lists the references from this paper ticked for the to-read folder.
 const KANBAN_COLUMNS = [
-  ...HIGHLIGHT_COLORS.map((color) => ({ id: color, label: color[0].toUpperCase() + color.slice(1) })),
-  { id: "underline", label: "Underline" }
+  ...HIGHLIGHT_COLORS.filter((color) => color !== "purple" && color !== "lavender")
+    .map((color) => ({ id: color, label: color[0].toUpperCase() + color.slice(1) })),
+  { id: "underline", label: "Underline" },
+  { id: "toread", label: "To-read refs" }
 ];
 const MAX_HISTORY = 60;
 const MIN_ZOOM = 0.3;
@@ -80,6 +85,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     pushed: new Set(),
     // A note node at the top of each Kanban column, kept with the paper's map.
     columnNotes: {},
+    // References ticked for the to-read folder (all papers; filtered per paper).
+    toReadRefs: [],
     // This paper's own names for the highlight colors (see getColorLabel).
     colorLabels: {},
     // The kanban column whose name is being edited.
@@ -728,7 +735,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     if (!node) return render();
     const current = getNodeText(node, state.annotations);
     // A hand-made card left empty is not worth keeping.
-    if (!text && !node.annotationId && !getChildren(state.nodes, nodeId).length) {
+    if (!text && !node.annotationId && !node.image?.dataUrl && !node.video && !getChildren(state.nodes, nodeId).length) {
       await commit({ deleteNodeIds: [nodeId] }, { select: node.parentId || ROOT_ID });
       // Adding the card and dropping it again leaves nothing to undo.
       state.undo.pop();
@@ -1432,9 +1439,22 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         fragment.append(placeholder);
       }
     }
+    // An image pasted onto the canvas; resized from its corner like an area.
+    if (!annotation && node.image?.dataUrl) {
+      const img = el("img", "mindmap-card-image");
+      img.src = node.image.dataUrl;
+      img.alt = "Pasted image";
+      img.draggable = false;
+      if (Number(node.imageWidth) > 0) img.style.width = `${node.imageWidth}px`;
+      fragment.append(img);
+      const handle = el("span", "mindmap-resize");
+      handle.dataset.resize = node.id;
+      fragment.append(handle);
+    }
     const text = getNodeText(node, state.annotations);
     const editing = state.editingId === node.id;
-    if (text || annotation?.kind !== "area" || editing) {
+    const isPicture = annotation?.kind === "area" || Boolean(!annotation && node.image?.dataUrl);
+    if (text || !isPicture || editing) {
       const body = el("div", "mindmap-card-text");
       // Typed text can have lines and "- " bullets; a highlight's quote is plain.
       if (text && node.text) renderNoteText(body, text);
@@ -1537,7 +1557,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   function applyCardColor(element, node) {
     const annotation = state.annotations.get(node.annotationId);
     element.dataset.color = getCardColor(node);
-    element.dataset.kind = annotation?.kind || "note";
+    element.dataset.kind = annotation?.kind || (node.image?.dataUrl ? "image" : "note");
   }
 
   // Screen point to map coordinates (before pan and zoom).
@@ -1567,7 +1587,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         card.classList.toggle("handwritten", Boolean(node.handwritten));
       }
       // Style from the right-click menu: a light background in the card's color.
-      card.classList.toggle("tinted", Boolean(node.tinted) && node.theme !== "dark");
+      card.classList.toggle("tinted", Boolean(node.tinted) && node.theme !== "dark" && !node.plain);
+      card.classList.toggle("plain", Boolean(node.plain));
       applyCardColor(card, node);
       card.append(createCardContent(node));
       // Any card can be made wider or narrower from its bottom-right corner
@@ -1761,6 +1782,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     });
     const columns = [...KANBAN_COLUMNS].sort((left, right) => state.kanbanOrder.indexOf(left.id) - state.kanbanOrder.indexOf(right.id));
     kanban.replaceChildren(...columns.map((column) => {
+      if (column.id === "toread") return createToReadColumn(column);
       const items = annotations.filter((annotation) => (
         column.id === "underline"
           ? annotation.style === "underline"
@@ -1813,6 +1835,48 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       await saveMindMap(state.documentKey, { colorLabels: labels }).catch((error) => onError?.(error));
     }
     render();
+  }
+
+  // The references of this paper ticked in a citation card (they go to the
+  // to-read Drive folder): title, then venue and year.
+  function createToReadColumn(column) {
+    const references = state.toReadRefs
+      .filter((reference) => reference.documentKey === state.documentKey)
+      .sort((left, right) => (left.createdAt || 0) - (right.createdAt || 0));
+    const section = el("section", "kanban-column kanban-toread");
+    section.dataset.color = "red";
+    section.dataset.columnId = column.id;
+    const heading = el("h3", "kanban-heading");
+    heading.draggable = true;
+    const name = el("span", "kanban-heading-name");
+    name.textContent = column.label;
+    const count = el("span", "kanban-heading-count");
+    count.textContent = String(references.length);
+    heading.append(name, count);
+    const list = el("div", "kanban-list");
+    list.append(...references.map((reference) => {
+      const item = el("div", "kanban-item kanban-ref");
+      item.dataset.color = "red";
+      const title = el("div", "kanban-ref-title");
+      title.textContent = reference.title || reference.text || "Untitled reference";
+      item.append(title);
+      const meta = [reference.venue, reference.year].filter(Boolean).join(" ");
+      if (meta) {
+        const line = el("div", "kanban-ref-meta");
+        line.textContent = meta;
+        item.append(line);
+      }
+      if (state.pushed.has(reference.id)) {
+        const badge = el("span", "kanban-item-pushed pushed");
+        badge.textContent = "Pushed";
+        item.append(badge);
+      }
+      const link = getReferenceLink(reference);
+      if (link) item.addEventListener("click", () => window.open(link, "_blank", "noopener"));
+      return item;
+    }));
+    section.append(heading, list);
+    return section;
   }
 
   function createKanbanItem(annotation, inMap, node = null) {
@@ -2265,6 +2329,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     copiedFormat = {
       color: getCardColor(node),
       tinted: Boolean(node.tinted) && node.theme !== "dark",
+      plain: Boolean(node.plain),
       theme: !node.annotationId && node.theme === "dark" ? "dark" : "light",
       handwritten: !node.annotationId && Boolean(node.handwritten)
     };
@@ -2284,7 +2349,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     for (const id of getActionIds()) {
       const node = state.nodes.find((item) => item.id === id);
       if (!node) continue;
-      const next = { ...node, tinted: format.tinted };
+      const next = { ...node, tinted: format.tinted, plain: format.plain };
       const annotation = state.annotations.get(node.annotationId);
       if (annotation) {
         // A highlight's card takes the color by recoloring the highlight;
@@ -2297,7 +2362,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         next.theme = format.theme;
         next.handwritten = format.handwritten;
       }
-      const changed = ["tinted", "color", "theme", "handwritten"].some((key) => (next[key] || "") !== (node[key] || ""));
+      const changed = ["tinted", "plain", "color", "theme", "handwritten"].some((key) => (next[key] || "") !== (node[key] || ""));
       if (changed) putNodes.push({ ...next, updatedAt: now });
     }
     if (putNodes.length || putAnnotations.length) await commit({ putNodes, putAnnotations });
@@ -2400,18 +2465,24 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     styles.setAttribute("role", "group");
     styles.setAttribute("aria-label", "Card style");
     styles.dataset.color = currentColor;
-    for (const [tinted, label] of [[false, "Default"], [true, "Light background"]]) {
+    // Default, a light background of the color, or only the text: no
+    // background and no frame, as if written on the canvas.
+    for (const [style, label] of [["default", "Default"], ["tinted", "Light background"], ["plain", "Text only"]]) {
+      const tinted = style === "tinted";
+      const plain = style === "plain";
       const option = el("button", "mindmap-context-style");
       option.type = "button";
       option.classList.toggle("tinted", tinted);
-      const active = Boolean(node.tinted) === tinted && node.theme !== "dark";
+      option.classList.toggle("plain", plain);
+      const current = node.plain ? "plain" : node.tinted && node.theme !== "dark" ? "tinted" : node.theme === "dark" ? "" : "default";
+      const active = current === style;
       option.classList.toggle("active", active);
       option.setAttribute("aria-pressed", String(active));
       option.textContent = label;
       option.addEventListener("click", () => {
         hideContextMenu();
         const now = Date.now();
-        const putNodes = targets.map((item) => ({ ...item, tinted, ...(tinted && item.theme === "dark" ? { theme: "light" } : {}), updatedAt: now }));
+        const putNodes = targets.map((item) => ({ ...item, tinted, plain, ...((tinted || plain) && item.theme === "dark" ? { theme: "light" } : {}), updatedAt: now }));
         if (putNodes.length) commit({ putNodes });
       });
       styles.append(option);
@@ -3025,12 +3096,75 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   window.addEventListener("focus", () => void refreshShortNote());
   document.addEventListener("visibilitychange", () => void refreshShortNote());
 
+  // An image pasted while the map is in use lands on the canvas as a card,
+  // at the pointer (or the middle of the view). It is scaled down to keep
+  // the synced map small.
+  let lastCanvasPointer = null;
+  canvas.addEventListener("pointermove", (event) => { lastCanvasPointer = { x: event.clientX, y: event.clientY }; });
+  document.addEventListener("paste", (event) => {
+    if (!state.visible || state.view !== "map" || !state.inLibrary || !lastPressInMap) return;
+    if (event.target?.closest?.("textarea, input, select, [contenteditable]:not([contenteditable='false'])")) return;
+    const file = [...(event.clipboardData?.items || [])].find((item) => item.kind === "file" && item.type.startsWith("image/"))?.getAsFile();
+    if (!file) return;
+    event.preventDefault();
+    void pasteImage(file);
+  });
+
+  async function pasteImage(file) {
+    try {
+      const image = await shrinkImage(file, 900);
+      const bounds = canvas.getBoundingClientRect();
+      const inside = lastCanvasPointer && lastCanvasPointer.x >= bounds.left && lastCanvasPointer.x <= bounds.right &&
+        lastCanvasPointer.y >= bounds.top && lastCanvasPointer.y <= bounds.bottom;
+      const point = toMapPoint(inside ? lastCanvasPointer.x : bounds.left + bounds.width / 2, inside ? lastCanvasPointer.y : bounds.top + bounds.height / 2);
+      const width = Math.min(260, image.width);
+      const node = {
+        ...createFloatingNode({ documentKey: state.documentKey, x: point.x - width / 2, y: point.y - (image.height * width / image.width) / 2 }),
+        image,
+        imageWidth: width
+      };
+      await commit({ putNodes: [node] }, { select: node.id });
+    } catch (error) {
+      onError?.(error);
+    }
+  }
+
+  // A picture file as a data URL no wider or taller than `max` pixels.
+  async function shrinkImage(file, max) {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvasElement = document.createElement("canvas");
+    canvasElement.width = width;
+    canvasElement.height = height;
+    const context = canvasElement.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close?.();
+    const type = file.type === "image/png" ? "image/png" : "image/jpeg";
+    let dataUrl = canvasElement.toDataURL(type, 0.86);
+    // A large PNG (a photo, say) is smaller as a JPEG.
+    if (type === "image/png" && dataUrl.length > 400000) dataUrl = canvasElement.toDataURL("image/jpeg", 0.86);
+    return { dataUrl, width, height };
+  }
+
   // Cmd/Ctrl+Z works anywhere in the panel, not only on the focused canvas.
   root.addEventListener("keydown", (event) => {
     if (event.target === canvas || event.target.closest("textarea, input")) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") handleKeydown(event);
   });
 
+  chrome.storage.local.get(TO_READ_REFERENCES_KEY).then((stored) => {
+    state.toReadRefs = listCheckedReferences(stored?.[TO_READ_REFERENCES_KEY]);
+    if (state.view === "kanban") render();
+  }).catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[TO_READ_REFERENCES_KEY]) return;
+    state.toReadRefs = listCheckedReferences(changes[TO_READ_REFERENCES_KEY].newValue);
+    if (state.view === "kanban") render();
+  });
   chrome.storage.local.get(TO_READ_PUSHED_KEY).then((stored) => {
     state.pushed = new Set(Object.keys(stored?.[TO_READ_PUSHED_KEY] || {}));
     if (state.view === "kanban") render();

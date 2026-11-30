@@ -21053,24 +21053,28 @@ function createCitationPopoverTokens(Token3, citationText, level, citationCatalo
   popoverOpen.level = level;
   popoverOpen.attrSet("class", "paper-context-citation-popover");
   tokens.push(popoverOpen);
+  const singlePaper = (Array.isArray(citationCatalog?.papers) ? citationCatalog.papers : []).length <= 1;
   groupCitationIds(citationText, citationCatalog).forEach((group) => {
     const rowOpen = new Token3("span_open", "span", 1);
     rowOpen.level = level + 1;
     rowOpen.attrSet("class", "paper-context-citation-label");
     rowOpen.attrSet("data-citation-paper-id", group.paperId);
     tokens.push(rowOpen);
-    const paperOpen = new Token3("span_open", "span", 1);
-    paperOpen.level = level + 2;
-    paperOpen.attrSet("class", "paper-context-citation-paper");
-    tokens.push(paperOpen);
-    tokens.push(createTextToken(Token3, group.shortName, level + 3));
-    tokens.push(createCloseToken(Token3, level + 2));
+    // A question about one paper needs no paper name in its citations.
+    if (!singlePaper) {
+      const paperOpen = new Token3("span_open", "span", 1);
+      paperOpen.level = level + 2;
+      paperOpen.attrSet("class", "paper-context-citation-paper");
+      tokens.push(paperOpen);
+      tokens.push(createTextToken(Token3, group.shortName, level + 3));
+      tokens.push(createCloseToken(Token3, level + 2));
+    }
     group.locations.forEach((location) => {
       const locationOpen = new Token3("span_open", "span", 1);
       locationOpen.level = level + 2;
       locationOpen.attrSet("class", "paper-context-citation-location");
       tokens.push(locationOpen);
-      tokens.push(createTextToken(Token3, `/ ${location.heading} \xB7 ${location.chunks.join(", ")}`, level + 3));
+      tokens.push(createTextToken(Token3, `${singlePaper ? "" : "/ "}${location.heading} \xB7 ${location.chunks.join(", ")}`, level + 3));
       tokens.push(createCloseToken(Token3, level + 2));
     });
     tokens.push(createCloseToken(Token3, level + 1));

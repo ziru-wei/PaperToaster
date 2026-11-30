@@ -396,6 +396,50 @@ function openAi(nextState) {
   }
 }
 
+// The small chat's top edge can be dragged up or down; the height is kept.
+const AI_MINI_HEIGHT_KEY = "paperToasterAiMiniHeight";
+const chatPanel = document.querySelector(".chat-panel");
+const aiMiniResize = document.createElement("div");
+aiMiniResize.className = "ai-mini-resize";
+aiMiniResize.setAttribute("aria-hidden", "true");
+chatPanel?.prepend(aiMiniResize);
+function applyAiMiniHeight(height) {
+  if (height > 0) document.body.style.setProperty("--ai-mini-height", `${Math.round(height)}px`);
+  else document.body.style.removeProperty("--ai-mini-height");
+}
+try {
+  applyAiMiniHeight(Number(localStorage.getItem(AI_MINI_HEIGHT_KEY)) || 0);
+} catch {
+  // Remembering the height is a convenience.
+}
+aiMiniResize.addEventListener("pointerdown", (event) => {
+  if (!chatPanel || event.button !== 0) return;
+  event.preventDefault();
+  const startY = event.clientY;
+  const startHeight = chatPanel.getBoundingClientRect().height;
+  let height = startHeight;
+  aiMiniResize.setPointerCapture?.(event.pointerId);
+  document.body.classList.add("ai-mini-resizing");
+  const move = (moveEvent) => {
+    height = Math.max(220, Math.min(window.innerHeight - 24, startHeight + startY - moveEvent.clientY));
+    applyAiMiniHeight(height);
+  };
+  const up = () => {
+    aiMiniResize.removeEventListener("pointermove", move);
+    aiMiniResize.removeEventListener("pointerup", up);
+    aiMiniResize.removeEventListener("pointercancel", up);
+    document.body.classList.remove("ai-mini-resizing");
+    try {
+      localStorage.setItem(AI_MINI_HEIGHT_KEY, String(Math.round(height)));
+    } catch {
+      // Remembering the height is a convenience.
+    }
+  };
+  aiMiniResize.addEventListener("pointermove", move);
+  aiMiniResize.addEventListener("pointerup", up);
+  aiMiniResize.addEventListener("pointercancel", up);
+});
+
 aiBot.addEventListener("click", () => openAi("mini"));
 document.querySelector("#aiExpand").addEventListener("click", () => openAi("full"));
 document.querySelector("#aiClose").addEventListener("click", () => openAi("closed"));

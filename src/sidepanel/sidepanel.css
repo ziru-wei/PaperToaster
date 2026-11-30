@@ -4008,7 +4008,7 @@ body.paper-workspace.ai-mini .chat-panel {
   display: block;
   width: min(380px, calc(100vw - 24px));
   max-width: none;
-  height: min(480px, calc(100vh - 96px));
+  height: min(var(--ai-mini-height, 480px), calc(100vh - 24px));
   margin: 0;
   border: 1px solid rgba(82, 82, 82, 0.14);
   border-radius: 16px;
@@ -4239,4 +4239,50 @@ body.paper-workspace.ai-full .conversation-thread:not(.notebook-thread) {
 .selection-quote-card-remove:hover {
   color: #262626;
   background: rgba(82, 82, 82, 0.08);
+}
+
+/* In its own window (popped out) the small chat starts taller. */
+html.is-popped-out body.paper-workspace.ai-mini .chat-panel {
+  height: min(var(--ai-mini-height, 720px), calc(100vh - 24px));
+}
+
+/* The small chat's top edge: drag it to make the chat taller or shorter. */
+.ai-mini-resize {
+  display: none;
+}
+
+body.paper-workspace.ai-mini .ai-mini-resize {
+  position: absolute;
+  top: -4px;
+  right: 16px;
+  left: 16px;
+  z-index: 6;
+  display: block;
+  height: 9px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+body.paper-workspace.ai-mini .ai-mini-resize::after {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 32px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(82, 82, 82, 0.18);
+  content: "";
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity 120ms ease;
+}
+
+body.paper-workspace.ai-mini .chat-panel:hover .ai-mini-resize::after,
+body.ai-mini-resizing .ai-mini-resize::after {
+  opacity: 1;
+}
+
+body.ai-mini-resizing {
+  cursor: ns-resize;
+  user-select: none;
 }
