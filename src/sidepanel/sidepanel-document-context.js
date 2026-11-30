@@ -22,7 +22,7 @@ import {
   normalizeParsingSettings
 } from "../storage/parsing-settings-store.js";
 
-const DOCUMENT_CACHE_VERSION = "v16";
+const DOCUMENT_CACHE_VERSION = "v17";
 const AGENT_CONNECTION_ERROR_PATTERN = /^(?:typeerror:\s*)?failed to fetch\.?$/i;
 
 export function createSidePanelDocumentContext({

@@ -568,3 +568,62 @@ export function buildSubheadingCards({ documentKey, parent, headings, nodes = []
   }
   return builder.result();
 }
+
+// ---- Picking headings from the whole outline ----
+//
+// Right-click on the button lists every heading in the paper; the person adds
+// the ones they want, or all of them down to a chosen level. Cards land where
+// the button would put them: sections (purple) under the title, subsections
+// (lavender) under their section, deeper headings (purple underline) below.
+
+// The outline with each heading's level (0 = section; an outline whose only
+// top entry is the paper's title starts one level down) and its `sectionKey`.
+export function outlineWithKeys(entries) {
+  const list = (entries || []).filter((entry) => String(entry?.title || "").trim());
+  if (!list.length) return [];
+  const minDepth = Math.min(...list.map((entry) => entry.depth || 0));
+  const top = list.filter((entry) => (entry.depth || 0) === minDepth);
+  const sectionDepth = top.length === 1 && list.some((entry) => (entry.depth || 0) === minDepth + 1) ? minDepth + 1 : minDepth;
+  const path = [];
+  const result = [];
+  for (const entry of list) {
+    const level = (entry.depth || 0) - sectionDepth;
+    if (level < 0) continue;
+    // A level skipped in the outline does not leave a gap in the path.
+    const at = Math.min(level, path.length);
+    path.length = at;
+    path.push(core(entry.title));
+    result.push({ ...entry, level: at, sectionKey: `section:${path.join("/")}`, parentKey: at ? `section:${path.slice(0, at).join("/")}` : "" });
+  }
+  return result;
+}
+
+// The chosen entries, each with its ancestors, in reading order.
+export function withAncestors(outline, chosenKeys) {
+  const keys = new Set();
+  for (const key of chosenKeys) {
+    const parts = String(key).replace(/^section:/, "").split("/");
+    parts.forEach((_, index) => keys.add(`section:${parts.slice(0, index + 1).join("/")}`));
+  }
+  return outline.filter((entry) => keys.has(entry.sectionKey));
+}
+
+export function headingLook(level) {
+  if (level === 0) return { color: SECTION_COLOR, style: "fill", recolor: true };
+  if (level === 1) return { color: SUBSECTION_COLOR, style: "fill", recolor: true };
+  return { color: SUBHEADING_COLOR, style: SUBHEADING_STYLE, recolor: false };
+}
+
+// `entries`: from outlineWithKeys (ancestors first), each with `found`.
+export function buildOutlineCards({ documentKey, entries, nodes = [], annotations = [], now = Date.now() }) {
+  const builder = createCardBuilder({ documentKey, nodes, annotations, now });
+  const placed = new Map();
+  for (const entry of entries) {
+    const parentId = entry.parentKey
+      ? placed.get(entry.parentKey) ?? nodes.find((node) => node.sectionKey === entry.parentKey)?.id ?? ""
+      : "";
+    const id = builder.place(entry, parentId, { ...headingLook(entry.level), sectionKey: entry.sectionKey });
+    placed.set(entry.sectionKey, id);
+  }
+  return builder.result();
+}

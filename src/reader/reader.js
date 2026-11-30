@@ -20,6 +20,8 @@ import { isAreaImageCurrent, renderAreaFromPdf } from "../pdf/render-area.js";
 import { fetchPdfBytesViaSitePage } from "../pdf/fetch-pdf-via-page.js";
 import { readLocalPdfBytes } from "../document/local-pdf-import.js";
 import { getLibraryPaperSummary } from "../storage/library-store.js";
+import { getStoredDocumentByDocumentKey } from "../storage/document-store.js";
+import { locateHeading } from "../mindmap/section-map.js";
 import {
   createAnnotation,
   deleteAnnotation,
@@ -363,6 +365,15 @@ async function renderOutline() {
     }
   };
   visit(outline, 0);
+  // No table of contents in the PDF: the headings found when the paper was parsed.
+  if (!items.length) {
+    const stored = await getStoredDocumentByDocumentKey(documentKey).catch(() => null);
+    const inferred = stored?.artifacts?.outline?.outline;
+    for (const entry of Array.isArray(inferred) ? inferred : []) {
+      const title = String(entry.title || "").trim();
+      if (title) items.push({ title, page: Number(entry.resolvedPage) || null, depth: Number(entry.depth) || 0 });
+    }
+  }
   if (!items.length) {
     const empty = document.createElement("p");
     empty.className = "reader-outline-empty";
@@ -380,12 +391,43 @@ async function renderOutline() {
     button.textContent = item.title;
     button.addEventListener("click", () => {
       if (item.dest) linkService.goToDestination(item.dest);
+      else if (item.page) goToHeading(item);
     });
     return button;
   }));
 }
 
+// An inferred heading: its page, then the heading's line on it when it can be found.
+async function goToHeading(item) {
+  pdfViewer.scrollPageIntoView({ pageNumber: item.page });
+  try {
+    const page = await state.pdf.getPage(item.page);
+    const content = await page.getTextContent();
+    const items = content.items.filter((entry) => typeof entry.str === "string" && entry.str.trim()).map((entry) => ({
+      str: entry.str,
+      x: entry.transform[4],
+      y: entry.transform[5],
+      width: entry.width,
+      size: Math.hypot(entry.transform[2], entry.transform[3]) || entry.height || 0,
+      fontName: entry.fontName || ""
+    }));
+    const found = locateHeading(items, item.title, { page: item.page });
+    const rect = found?.rects[0];
+    if (rect) {
+      pdfViewer.scrollPageIntoView({
+        pageNumber: item.page,
+        destArray: [null, { name: "XYZ" }, Math.max(0, rect.x1 - 40), rect.y2 + 40, null],
+        ignoreDestinationZoom: true
+      });
+    }
+  } catch (error) {
+    console.debug("[Paper Toaster] Could not find a heading on its page", error);
+  }
+}
+
 function setOutlineOpen(open) {
+  // The paper may have been parsed since the Reader opened.
+  if (open) renderOutline();
   elements.outlinePane.hidden = !open;
   document.body.classList.toggle("outline-open", open);
   $("outlineToggle").setAttribute("aria-expanded", String(open));

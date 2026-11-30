@@ -32,7 +32,7 @@ import {
 import { layoutMindMap, layoutTwoSidedMindMap } from "./mindmap-layout.js";
 import { getLibraryPaperShortNote, getLibraryPaperVideoUrl, setLibraryPaperShortNote } from "../storage/library-store.js";
 import { createVideoEmbed } from "../shared/video-embed.js";
-import { buildSectionCards, buildSubheadingCards } from "./section-map.js";
+import { buildOutlineCards, buildSectionCards, buildSubheadingCards, withAncestors } from "./section-map.js";
 import { getAreaHighlights, isAreaImageCurrent } from "../pdf/render-area.js";
 import {
   getAnnotationImages,
@@ -168,6 +168,14 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   sectionsButton.type = "button";
   sectionsButton.setAttribute("aria-label", "Map the sections");
   sectionsButton.addEventListener("click", () => mapSections());
+  // Right-click: every heading in the paper, to add one by one or all at once.
+  sectionsButton.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    openHeadingPicker();
+  });
+  const headingPicker = el("div", "mindmap-context-menu mindmap-heading-picker");
+  headingPicker.hidden = true;
+  headingPicker.setAttribute("role", "menu");
   // The pen: draws on the map canvas, like the Reader's pen on a page.
   const penButton = el("button", "mindmap-pen-button glass-button");
   penButton.type = "button";
@@ -184,7 +192,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   const empty = el("div", "mindmap-empty");
   const dropMark = el("div", "mindmap-drop-mark");
   dropMark.hidden = true;
-  root.append(canvas, kanban, viewSwitch, kanbanOptionsButton, kanbanOptionsMenu, canvasTools, sectionsNotice, empty, dropMark);
+  root.append(canvas, kanban, viewSwitch, kanbanOptionsButton, kanbanOptionsMenu, canvasTools, headingPicker, sectionsNotice, empty, dropMark);
 
   function renderKanbanOptions() {
     const options = [
@@ -471,6 +479,128 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   // those highlights too. Both can be undone.
   let lastDeletion = null;
   const DOUBLE_DELETE_MS = 450;
+
+  // ---- The heading picker (right-click on the section map button)
+
+  const PICKER_LEVEL_KEY = "mindMapHeadingPickerLevelV1";
+  let pickerOutline = null;
+  let pickerLevel = 2;
+  chrome.storage.local.get(PICKER_LEVEL_KEY).then((stored) => {
+    const level = Number(stored?.[PICKER_LEVEL_KEY]);
+    if (level >= 1 && level <= 6) pickerLevel = level;
+  }).catch(() => {});
+
+  const levelName = (level) => ["Sections", "+ subsections", "+ 3rd level", "+ 4th level", "+ 5th level", "+ 6th level"][level - 1] || `${level} levels`;
+
+  function closeHeadingPicker() {
+    headingPicker.hidden = true;
+  }
+
+  async function openHeadingPicker() {
+    if (!state.inLibrary || !state.documentKey) return;
+    const documentKey = state.documentKey;
+    headingPicker.replaceChildren(Object.assign(el("div", "mindmap-heading-picker-note"), { textContent: "Reading the headings…" }));
+    headingPicker.hidden = false;
+    try {
+      const { readPaperOutline } = await import("./section-map-pdf.js");
+      const outline = await readPaperOutline(documentKey);
+      if (documentKey !== state.documentKey || headingPicker.hidden) return;
+      pickerOutline = { documentKey, outline };
+      renderHeadingPicker();
+    } catch (error) {
+      headingPicker.replaceChildren(Object.assign(el("div", "mindmap-heading-picker-note"), { textContent: error?.message || "Could not read the headings." }));
+    }
+  }
+
+  function renderHeadingPicker() {
+    if (!pickerOutline || pickerOutline.documentKey !== state.documentKey) return;
+    const { outline } = pickerOutline;
+    const inMap = new Set(state.nodes.map((node) => node.sectionKey).filter(Boolean));
+    const list = el("div", "mindmap-heading-picker-list");
+    for (const entry of outline) {
+      const item = el("button", "mindmap-context-item mindmap-heading-picker-item");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.style.setProperty("--level", String(entry.level));
+      item.dataset.level = String(Math.min(entry.level, 2));
+      const added = inMap.has(entry.sectionKey);
+      item.classList.toggle("added", added);
+      item.title = added ? "Already in the map" : "Add to the map";
+      const mark = el("span", "mindmap-heading-picker-mark");
+      mark.setAttribute("aria-hidden", "true");
+      const label = el("span", "mindmap-heading-picker-label");
+      label.textContent = entry.title;
+      item.append(mark, label);
+      item.addEventListener("click", () => addHeadings([entry.sectionKey]));
+      list.append(item);
+    }
+    const maxLevel = Math.max(1, ...outline.map((entry) => entry.level + 1));
+    const level = Math.min(pickerLevel, maxLevel);
+    const footer = el("div", "mindmap-heading-picker-footer");
+    const addAll = el("button", "mindmap-context-item mindmap-heading-picker-all");
+    addAll.type = "button";
+    const count = () => outline.filter((entry) => entry.level < Math.min(pickerLevel, maxLevel)).length;
+    addAll.textContent = `Add all (${count()})`;
+    addAll.addEventListener("click", () => addHeadings(outline.filter((entry) => entry.level < Math.min(pickerLevel, maxLevel)).map((entry) => entry.sectionKey)));
+    const sliderRow = el("label", "mindmap-heading-picker-level");
+    const slider = el("input");
+    slider.type = "range";
+    slider.min = "1";
+    slider.max = String(maxLevel);
+    slider.step = "1";
+    slider.value = String(level);
+    slider.disabled = maxLevel <= 1;
+    const sliderText = el("span");
+    sliderText.textContent = levelName(level);
+    slider.addEventListener("input", () => {
+      pickerLevel = Number(slider.value);
+      sliderText.textContent = levelName(pickerLevel);
+      addAll.textContent = `Add all (${count()})`;
+      chrome.storage.local.set({ [PICKER_LEVEL_KEY]: pickerLevel }).catch(() => {});
+    });
+    sliderRow.append(slider, sliderText);
+    footer.append(addAll, sliderRow);
+    const scrollTop = headingPicker.querySelector(".mindmap-heading-picker-list")?.scrollTop || 0;
+    headingPicker.replaceChildren(list, footer);
+    list.scrollTop = scrollTop;
+  }
+
+  // Adds these headings (by sectionKey), with the headings above them, where
+  // the section map would put them. One undo step.
+  async function addHeadings(keys) {
+    if (!pickerOutline || !keys.length) return;
+    const { documentKey, outline } = pickerOutline;
+    if (documentKey !== state.documentKey) return;
+    const entries = withAncestors(outline, keys).map((entry) => ({ ...entry }));
+    closeHeadingPicker();
+    showSectionsNotice(`Adding ${entries.length} heading${entries.length === 1 ? "" : "s"}…`);
+    try {
+      const { locateOutlineEntries } = await import("./section-map-pdf.js");
+      await locateOutlineEntries(documentKey, entries);
+      if (documentKey !== state.documentKey) return;
+      const { putAnnotations, putNodes, counts } = buildOutlineCards({
+        documentKey,
+        entries,
+        nodes: state.nodes,
+        annotations: [...state.annotations.values()]
+      });
+      if (putNodes.length || putAnnotations.length) await commit({ putAnnotations, putNodes });
+      const parts = [`${counts.added} added, ${counts.existing} already in the map`];
+      if (counts.notFound.length) parts.push(`not found in the PDF text (plain cards): ${counts.notFound.join(", ")}`);
+      showSectionsNotice(parts.join(" · "));
+    } catch (error) {
+      showSectionsNotice(error?.message || "Could not add the headings.");
+      console.debug("[Paper Toaster] Could not add headings", error);
+    }
+  }
+
+  document.addEventListener("pointerdown", (event) => {
+    if (headingPicker.hidden || headingPicker.contains(event.target) || sectionsButton.contains(event.target)) return;
+    closeHeadingPicker();
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !headingPicker.hidden) closeHeadingPicker();
+  });
 
   let sectionsNoticeTimer = 0;
   function showSectionsNotice(text) {
@@ -1993,7 +2123,11 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     sectionsButton.hidden = blocked || state.view !== "map";
     penButton.hidden = blocked || state.view !== "map";
     if (penButton.hidden && canvasPen) stopCanvasPen();
-    if (sectionsButton.hidden) sectionsNotice.hidden = true;
+    if (sectionsButton.hidden) {
+      sectionsNotice.hidden = true;
+      headingPicker.hidden = true;
+    }
+    if (!headingPicker.hidden) renderHeadingPicker();
     mapTab.setAttribute("aria-selected", String(state.view === "map"));
     kanbanTab.setAttribute("aria-selected", String(state.view === "kanban"));
     if (blocked || !state.visible) return;

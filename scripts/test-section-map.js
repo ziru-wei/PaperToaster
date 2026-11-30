@@ -4,7 +4,10 @@ import {
   SECTION_COLOR,
   SUBSECTION_COLOR,
   buildSectionCards,
+  buildOutlineCards,
   buildSubheadingCards,
+  outlineWithKeys,
+  withAncestors,
   findChildEntries,
   locateAtDestination,
   locateHeading,
@@ -229,4 +232,30 @@ test("headings under a subsection: the next outline level, purple underlines und
   const again = buildSubheadingCards({ documentKey: "doc", parent, headings, nodes: [parent, ...first.putNodes], annotations: first.putAnnotations });
   assert.equal(again.putNodes.length, 0);
   assert.equal(again.putAnnotations.length, 0);
+});
+
+test("the heading picker: levels and keys, ancestors, and cards where the button would put them", () => {
+  const entries = outline([
+    [0, "A Paper"], [1, "ABSTRACT"], [1, "INTRODUCTION"], [1, "SYSTEMS RESEARCH CLAIMS"], [2, "Generality"], [3, "Viscosity"], [1, "DISCUSSION"]
+  ]);
+  const keyed = outlineWithKeys(entries);
+  assert.deepEqual(keyed.map((entry) => [entry.title, entry.level]), [
+    ["ABSTRACT", 0], ["INTRODUCTION", 0], ["SYSTEMS RESEARCH CLAIMS", 0], ["Generality", 1], ["Viscosity", 2], ["DISCUSSION", 0]
+  ]);
+  assert.equal(keyed[4].sectionKey, "section:systemsresearchclaims/generality/viscosity");
+  const chosen = withAncestors(keyed, ["section:systemsresearchclaims/generality/viscosity"]);
+  assert.deepEqual(chosen.map((entry) => entry.title), ["SYSTEMS RESEARCH CLAIMS", "Generality", "Viscosity"]);
+
+  const found = (text) => ({ text, rects: [{ page: 1, x1: 0, y1: 0, x2: 10, y2: 10 }] });
+  const { putNodes, putAnnotations } = buildOutlineCards({ documentKey: "doc", entries: chosen.map((entry) => ({ ...entry, found: found(entry.title) })) });
+  assert.deepEqual(putAnnotations.map((annotation) => [annotation.color, annotation.style]), [["purple", "fill"], ["lavender", "fill"], ["purple", "line"]]);
+  assert.equal(putNodes[0].parentId, "");
+  assert.equal(putNodes[1].parentId, putNodes[0].id);
+  assert.equal(putNodes[2].parentId, putNodes[1].id);
+  // The same keys as the button's, so neither doubles the other.
+  const button = buildSectionCards({ documentKey: "doc", nodes: putNodes, annotations: putAnnotations, sections: [
+    { title: "SYSTEMS RESEARCH CLAIMS", page: 1, found: found("SYSTEMS RESEARCH CLAIMS"), children: [{ title: "Generality", page: 1, found: found("Generality") }] }
+  ] });
+  assert.equal(button.putAnnotations.length, 0);
+  assert.equal(button.counts.added, 0);
 });
