@@ -1168,9 +1168,19 @@ section.kanban-column.drop-after {
   min-width: 60px;
 }
 
-.mindmap-card.mindmap-root .mindmap-root-note.inline-editing:empty::before {
+/* Edited in place with the Library's editor: same text, no field or frame. */
+.mindmap-panel .mindmap-root-note-text.editing {
+  outline: none;
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+  caret-color: currentColor;
+}
+
+.mindmap-card.mindmap-root .mindmap-root-note-text.editing:empty::before {
   content: attr(data-placeholder);
   color: rgba(255, 255, 255, 0.5);
+  pointer-events: none;
 }
 
 /* What the color under the pointer (or the card's color) means in this paper. */
@@ -1249,6 +1259,12 @@ section.kanban-column.drop-after {
 .mindmap-panel .mindmap-context-style.plain {
   border-style: dashed;
   background: transparent;
+}
+
+/* While its short note is typed in, the title card shows no selection ring:
+   only the caret says it is being edited. */
+.mindmap-card.mindmap-root:has(.mindmap-root-note-text.editing) {
+  box-shadow: none;
 }
 
 /* An embedded video: grabbed by the strip above the player. */
