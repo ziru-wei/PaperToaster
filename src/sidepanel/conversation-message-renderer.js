@@ -1,4 +1,4 @@
-import { createPaperPropertiesPanel } from "./paper-properties-panel.js";
+import { createPaperPropertiesPanel, updatePanelShortNote } from "./paper-properties-panel.js";
 import { renderMarkdownInto } from "../markdown/render-markdown.js";
 import {
   normalizeAiResponseMarkdown,
@@ -386,60 +386,22 @@ function createPaperUserNoteElement(options) {
     onCommit: options.onUserNoteCommit,
     onError: options.onUserNoteError
   });
-  // The paper's properties (Notion-style rows, then its video), then the short note.
-  note.prepend(
-    createPaperPropertiesPanel({ documentKey: options.documentKey, onError: options.onPropertyError }),
-    createPaperShortNoteCallout(options)
-  );
+  // The paper's properties (Notion-style rows, the short note among them,
+  // then its video) above the note.
+  note.prepend(createPaperPropertiesPanel({
+    documentKey: options.documentKey,
+    shortNote: options.shortNote || "",
+    onShortNoteCommit: (value) => {
+      options.onShortNoteChange?.(value);
+      return options.onShortNoteCommit?.(value);
+    },
+    onError: options.onPropertyError
+  }));
   return note;
 }
 
-// The short note sits in a callout pinned above the notes, marked with the same
-// sticky-note icon the dashboard uses for it.
-function createPaperShortNoteCallout(options) {
-  const callout = document.createElement("div");
-  callout.className = "saved-paper-short-note-callout";
-  const icon = document.createElement("span");
-  icon.className = "saved-paper-short-note-icon";
-  icon.setAttribute("aria-hidden", "true");
-  callout.append(icon, createPaperShortNoteElement(options));
-  return callout;
-}
-
-function createPaperShortNoteElement(options) {
-  const input = document.createElement("textarea");
-  input.className = "saved-paper-short-note";
-  input.value = options.shortNote || "";
-  input.placeholder = "One-line summary";
-  input.maxLength = 500;
-  input.rows = 1;
-  input.spellcheck = false;
-  input.setAttribute("aria-label", "Short note for this paper");
-  // Enter saves; Shift+Enter adds a line, since notes can span lines.
-  const fitHeight = () => {
-    input.style.height = "auto";
-    input.style.height = `${input.scrollHeight}px`;
-  };
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      input.blur();
-    }
-  });
-  input.addEventListener("input", () => {
-    fitHeight();
-    options.onShortNoteChange?.(input.value);
-  });
-  requestAnimationFrame(fitHeight);
-  input.addEventListener("blur", () => options.onShortNoteCommit?.(input.value));
-  return input;
-}
-
 export function updateRenderedPaperShortNote(threadElement, shortNote) {
-  const input = threadElement.querySelector(".saved-paper-short-note");
-  if (input && document.activeElement !== input && input.value !== shortNote) {
-    input.value = shortNote;
-  }
+  updatePanelShortNote(threadElement, shortNote);
 }
 
 function compareSavedQuestionAnswerUnitItemsByAge(left, right) {
