@@ -1394,6 +1394,20 @@ section.kanban-column.drop-after {
   background: rgba(255, 255, 255, 0.55);
 }
 
+/* A group's frame, drawn around its cards where they stand. */
+.mindmap-card.mindmap-group.mindmap-frame {
+  min-width: 0;
+  padding: 0;
+  border-radius: 8px;
+  background: rgba(82, 82, 82, 0.03);
+  box-shadow: none;
+}
+
+.mindmap-card.mindmap-group.mindmap-frame.selected {
+  border-color: var(--ring);
+  box-shadow: none;
+}
+
 .mindmap-group-members {
   display: flex;
   flex-direction: column;
