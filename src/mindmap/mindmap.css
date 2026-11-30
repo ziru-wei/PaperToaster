@@ -1384,3 +1384,62 @@ section.kanban-column.drop-after {
 .mindmap-heading-picker-level span {
   min-width: 88px;
 }
+
+/* A group (⌘G): one card holding its members, stacked. */
+.mindmap-card.mindmap-group {
+  max-width: none;
+  border: 1.5px dashed rgba(82, 82, 82, 0.32);
+  border-radius: 6px;
+  padding: 5px;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.mindmap-group-members {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mindmap-group-member {
+  max-width: 200px;
+  box-sizing: border-box;
+  border: 1px solid rgba(82, 82, 82, 0.12);
+  border-left: 3px solid var(--card-color, rgba(82, 82, 82, 0.25));
+  border-radius: 0 3px 3px 0;
+  padding: 2px 5px;
+  background: #fff;
+}
+
+.mindmap-group-member[data-kind="area"],
+.mindmap-group-member[data-kind="image"],
+.mindmap-group-member[data-kind="video"] {
+  max-width: none;
+}
+
+.mindmap-group-member[data-color="yellow"] { --card-color: var(--mm-yellow); }
+.mindmap-group-member[data-color="green"] { --card-color: var(--mm-green); }
+.mindmap-group-member[data-color="cyan"] { --card-color: var(--mm-cyan); }
+.mindmap-group-member[data-color="gray"] { --card-color: var(--mm-gray); }
+.mindmap-group-member[data-color="purple"] { --card-color: var(--mm-purple); }
+.mindmap-group-member[data-color="lavender"] { --card-color: var(--mm-lavender); }
+
+.mindmap-group-member.tinted {
+  background: color-mix(in srgb, var(--card-color, #a3a3a3) 16%, #fff);
+}
+
+.mindmap-group-member.plain {
+  border-color: transparent;
+  background: transparent;
+}
+
+.mindmap-group-member.dark {
+  border-color: #2b2b2b;
+  color: #f2f2f2;
+  background: #333;
+}
+
+.mindmap-group-member.handwritten .mindmap-card-text {
+  font-family: "Comic Neue", "Comic Sans MS", "Chalkboard SE", "Marker Felt", cursive;
+  font-size: 12px;
+  line-height: 1.3;
+}
