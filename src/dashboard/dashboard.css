@@ -3041,22 +3041,32 @@ body.paper-list-resizing {
   overflow-wrap: anywhere;
   text-overflow: clip;
   white-space: pre-wrap;
-  /* Same font and color as the note at rest: only a faint ring shows it is being edited. */
-  border-radius: 2px;
-  box-shadow: 0 0 0 2px rgba(82, 82, 82, 0.1);
+  /* Same font, color and place as the note at rest: no field, no frame. */
+  caret-color: currentColor;
+}
+
+/* The note sits at the top of its space, in both states, so starting or
+   ending an edit moves nothing and extra lines grow downward. */
+.paper-card-property.paper-card-property-shortNote,
+.paper-card-property.paper-card-property-shortNote.editing {
+  align-items: flex-start;
+  padding: 0;
 }
 
 .paper-card-property-shortNote.editing {
-  align-items: flex-start;
   white-space: normal;
 }
 
-.paper-card-property-shortNote.editing .paper-card-property-icon {
-  margin-top: 1.5px;
+.paper-card-property-shortNote .paper-card-property-icon {
+  margin-top: 1.8px;
 }
 
-.paper-list-cell-shortNote.editing {
-  padding-block: 2px;
+.paper-list-row .paper-list-cell-shortNote,
+.paper-list-row .paper-list-cell-shortNote.editing,
+.paper-list-row .paper-list-cell-shortNote.wrap {
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 8px 8px 7px;
 }
 
 /* An empty note on a card: a placeholder on hover that a click turns into the note. */
