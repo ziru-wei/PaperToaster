@@ -4286,3 +4286,208 @@ body.ai-mini-resizing {
   cursor: ns-resize;
   user-select: none;
 }
+
+/* ---- The paper's properties at the top of the note panel (Notion-style rows) ---- */
+.note-properties {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.note-property {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(84px, 120px) minmax(0, 1fr) 22px;
+  align-items: start;
+  gap: 8px;
+  min-height: 28px;
+  border-radius: 4px;
+  padding: 0 2px;
+}
+
+.note-property:hover {
+  background: rgba(163, 163, 163, 0.07);
+}
+
+.note-property-name {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 4px;
+  color: #8a8a8a;
+}
+
+.note-property-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-property-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  background: currentColor;
+  mask: center / contain no-repeat;
+  -webkit-mask: center / contain no-repeat;
+}
+
+.note-property-value {
+  min-width: 0;
+  padding: 5px 4px;
+  color: #3f3f3f;
+  overflow-wrap: anywhere;
+}
+
+.note-property-value.empty {
+  color: rgba(82, 82, 82, 0.36);
+}
+
+.note-property-value.editable {
+  cursor: text;
+}
+
+.note-property-value .paper-group-control,
+.note-property-value .paper-group-button {
+  max-width: 100%;
+}
+
+.note-property-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(82, 82, 82, 0.3);
+  text-underline-offset: 2px;
+}
+
+.note-property-link:hover {
+  text-decoration-color: currentColor;
+}
+
+.note-property-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: -2px 0;
+  border: 0;
+  border-radius: 4px;
+  padding: 2px 4px;
+  color: #262626;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(82, 82, 82, 0.16);
+  font: inherit;
+  outline: 0;
+}
+
+.note-property-star {
+  display: inline-flex;
+  border: 0;
+  padding: 0;
+  color: #b0b0b0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.note-property-star.starred {
+  color: #525252;
+}
+
+.note-property-star-icon {
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: center / contain no-repeat;
+  -webkit-mask: center / contain no-repeat;
+}
+
+/* Hide a row: an eye that shows on hover. */
+.note-property-hide {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  margin-top: 3px;
+  border: 0;
+  border-radius: 4px;
+  padding: 0;
+  color: #a3a3a3;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.note-property:hover .note-property-hide,
+.note-property-hide:focus-visible {
+  opacity: 1;
+}
+
+.note-property-hide:hover {
+  color: #525252;
+  background: rgba(163, 163, 163, 0.14);
+}
+
+.note-property-hide-icon {
+  width: 13px;
+  height: 13px;
+  background: currentColor;
+  mask: center / contain no-repeat;
+  -webkit-mask: center / contain no-repeat;
+}
+
+.note-properties-footer {
+  display: flex;
+}
+
+.note-properties-add {
+  position: relative;
+}
+
+.note-properties-add-button {
+  border: 0;
+  border-radius: 4px;
+  padding: 4px 6px;
+  color: #a3a3a3;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.note-properties-add-button:hover {
+  color: #525252;
+  background: rgba(163, 163, 163, 0.1);
+}
+
+.note-properties-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 180px;
+}
+
+.note-properties-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+}
+
+.note-properties-video {
+  margin-top: 8px;
+}
+
+.note-properties-video .paper-video-link {
+  color: #525252;
+  overflow-wrap: anywhere;
+}
+
+/* While the note panel shows, its property rows stand in for the header's
+   compact label and star. */
+body.note-properties-visible #documentLabel,
+body.note-properties-visible #documentStar {
+  display: none;
+}

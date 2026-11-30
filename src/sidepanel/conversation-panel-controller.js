@@ -1125,6 +1125,8 @@ export function createConversationPanelController({
           });
         },
         onUserNoteError: (error) => onDiagnostic?.(`Paper note image skipped: ${error.message || String(error)}`),
+        documentKey: threadDocumentKey,
+        onPropertyError: (error) => onDiagnostic?.(`Paper property save failed: ${error.message || String(error)}`),
         shortNote: paperShortNote,
         onShortNoteChange: updatePaperShortNote,
         onShortNoteCommit: (value) => {

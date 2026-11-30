@@ -26,6 +26,8 @@ export const SETTINGS_KEYS = [
   "dashboardPaperSortDirection", "dashboardPaperView", "dashboardPaperViewProperties",
   "dashboardPaperViewSettings", "paperLabelColumnsV1", "dashboardSavedViewsV1",
   "mindMapKanbanOrderV1",
+  // Which paper properties the note panel lists (src/sidepanel/paper-properties-panel.js).
+  "notePanelPropertiesV1",
   // References ticked for the to-read folder (src/storage/to-read-references.js).
   "toReadReferencesV1",
   // Reader and mind map preferences.

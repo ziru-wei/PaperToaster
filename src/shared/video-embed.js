@@ -68,7 +68,7 @@ export function createVideoEmbed(value, { className = "" } = {}) {
   frame.src = video.embedUrl;
   frame.title = "Paper video";
   frame.loading = "lazy";
-  frame.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share";
+  frame.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture";
   frame.allowFullscreen = true;
   frame.referrerPolicy = "strict-origin-when-cross-origin";
   Object.assign(wrap.style, { position: "relative", width: "100%", aspectRatio: "16 / 9" });
