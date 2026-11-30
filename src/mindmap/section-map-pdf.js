@@ -7,7 +7,7 @@ import { readLocalPdfBytes } from "../document/local-pdf-import.js";
 import { getLocalPdfHashFromDocumentKey } from "../storage/document-key.js";
 import { getStoredDocumentByDocumentKey } from "../storage/document-store.js";
 import { getCachedPdf, getMindMap } from "../storage/reader-notes-store.js";
-import { findChildEntries, locateAtDestination, locateHeading, selectMainSections } from "./section-map.js";
+import { findChildEntries, locateAtDestination, locateHeading, outlineWithKeys, selectMainSections } from "./section-map.js";
 
 if (globalThis.chrome?.runtime?.getURL) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("vendor/pdfjs/pdf.worker.mjs");
@@ -165,4 +165,37 @@ export async function readSubheadings(documentKey, sectionKey) {
   } finally {
     await loadingTask.destroy().catch(() => {});
   }
+}
+
+async function withPdf(documentKey, run) {
+  const bytes = await loadPdfBytes(documentKey);
+  const loadingTask = pdfjsLib.getDocument({ data: bytes, verbosity: pdfjsLib.VerbosityLevel.ERRORS, useWorkerFetch: false, isEvalSupported: false, useSystemFonts: true });
+  const pdf = await loadingTask.promise;
+  try {
+    return await run(pdf);
+  } finally {
+    await loadingTask.destroy().catch(() => {});
+  }
+}
+
+// Every heading in the paper, with its level and `sectionKey`.
+export async function readPaperOutline(documentKey) {
+  return withPdf(documentKey, async (pdf) => {
+    const outline = outlineWithKeys(await readOutline(pdf, documentKey));
+    if (!outline.length) throw new SectionMapError("Could not find this paper's section headings.");
+    return outline;
+  });
+}
+
+// Finds each of these headings (from readPaperOutline) in the PDF: sets `found`.
+export async function locateOutlineEntries(documentKey, entries) {
+  return withPdf(documentKey, async (pdf) => {
+    const cache = new Map();
+    let hint = 1;
+    for (const entry of entries) {
+      entry.found = await findHeading(pdf, entry, cache, hint);
+      hint = entry.found?.rects[0]?.page || hint;
+    }
+    return entries;
+  });
 }

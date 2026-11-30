@@ -1,6 +1,6 @@
 export function buildOutlineGuidedArtifacts({ parsed, pdfFacts, pdfTextPages = [], pdfName = "paper.pdf" }) {
   const blocks = collectBlocks(parsed.pages);
-  const title = choosePaperTitle(pdfFacts.title, blocks, pdfName);
+  const title = choosePaperTitle(pdfFacts.title, blocks, pdfName, parsed.pages);
 
   if (pdfFacts.outlineAvailable) {
     const matches = matchOutlineToBlocks(pdfFacts.outline, blocks);
@@ -902,10 +902,31 @@ function levenshteinDistance(left, right) {
   return previous[right.length];
 }
 
-function choosePaperTitle(metadataTitle, blocks, pdfName) {
+function choosePaperTitle(metadataTitle, blocks, pdfName, pages = []) {
   if (metadataTitle) return metadataTitle;
-  return blocks.find((block) => block.kind === "heading" && block.pageIndex <= 1)?.text
+  return largestFirstPageLine(pages)
+    || blocks.find((block) => block.kind === "heading" && block.pageIndex <= 1 && !isStandardSectionLabel(block.text))?.text
     || String(pdfName || "Untitled paper").replace(/\.[^.]+$/, "");
+}
+
+// The paper's title, when the PDF names none: the line set largest on the
+// first page, if it stands well above the body text.
+function largestFirstPageLine(pages) {
+  const first = pages?.[0];
+  const items = (first?.textItems || []).filter((item) => typeof item.text === "string" && item.text.trim());
+  if (!items.length) return "";
+  const body = weightedMode(items, (item) => roundTo(effectiveFontSize(item), 0.25));
+  const largest = Math.max(...items.map((item) => effectiveFontSize(item)));
+  if (!(largest >= Number(body) + 4)) return "";
+  const lines = items
+    .filter((item) => effectiveFontSize(item) >= largest - 0.5)
+    .sort((left, right) => left.y - right.y || left.x - right.x);
+  const top = lines[0].y;
+  const text = collapseWhitespace(lines
+    .filter((item) => item.y - top <= largest * 3)
+    .map((item) => item.text)
+    .join(" "));
+  return text.length >= 4 && text.length <= 300 ? text : "";
 }
 
 function findTitleBlock(title, blocks) {
@@ -942,11 +963,13 @@ function inferOutline(pages, pdfFacts, pdfTextPages) {
   const degradedCandidates = degradedMode
     ? collectDegradedMarkdownCandidates(pages, bodyFont)
     : [];
+  const styledCandidates = degradedMode ? [] : collectStyledLineCandidates(pages, bodyFont);
   const merged = mergeInferredCandidates(
     liteParseCandidates,
-    [...pdfJsCandidates, ...degradedCandidates]
+    [...pdfJsCandidates, ...degradedCandidates, ...styledCandidates]
   );
   const candidates = merged.candidates;
+  const frontMatterEnd = findFrontMatterEnd(candidates);
   if (degradedMode) orderDegradedCandidatesByMarkdown(candidates, pages);
   const repeatedBands = findRepeatedPageBandText(candidates, pages);
   const numbered = candidates.map((candidate) => parseSectionNumber(candidate.rawTitle));
@@ -971,7 +994,9 @@ function inferOutline(pages, pdfFacts, pdfTextPages) {
       likelyDocumentTitle: candidate.pageIndex === 0
         && candidate.blockIndex === 0
         && !numbered[index]
-        && candidate.fontSize >= bodyFont.fontSize + 3
+        && candidate.fontSize >= bodyFont.fontSize + 3,
+      // Above the Abstract on the first page: the title, authors, affiliations.
+      frontMatter: frontMatterEnd >= 0 && index < frontMatterEnd && candidate.pageIndex === 0 && !numbered[index]
     };
     scoreCandidate(candidate, context);
   });
@@ -1124,6 +1149,7 @@ function collectCandidates(pages, bodyFont) {
         fontName: style.fontName,
         fontSize: style.fontSize,
         bold: style.bold,
+        italic: style.italic,
         lineCount,
         visuallyIsolated: lineCount === 1,
         extraVerticalWhitespace: gaps.extra,
@@ -1425,6 +1451,8 @@ function mergeInferredCandidates(liteParseCandidates, pdfJsCandidates) {
       existing.standardLabel ||= pdfCandidate.standardLabel;
       existing.standaloneAllCaps ||= pdfCandidate.standaloneAllCaps;
       existing.explicitMarkdownHeading ||= pdfCandidate.explicitMarkdownHeading;
+      existing.italic ||= Boolean(pdfCandidate.italic);
+      existing.bold ||= Boolean(pdfCandidate.styledLine && pdfCandidate.bold);
       decisions.push({
         action: "kept-liteparse-block",
         title: existing.rawTitle,
@@ -1491,6 +1519,9 @@ function scoreCandidate(candidate, context) {
   if (!context.degradedMode && candidate.fontSize >= context.bodyFont.fontSize + 1.5) {
     addSignal(positives, "font size at least body + 1.5pt", 3);
   }
+  if (!context.degradedMode && candidate.styledLine && candidate.italic && !candidate.bold && chars <= 100) {
+    addSignal(positives, "italic line in a heading font, on its own line", 4);
+  }
   if (candidate.visuallyIsolated) addSignal(positives, "visually isolated", 2);
   if (candidate.extraVerticalWhitespace) addSignal(positives, "extra vertical whitespace", 2);
   if (context.repeatedStyle) addSignal(positives, "repeated document-wide heading style", 2);
@@ -1541,6 +1572,11 @@ function scoreCandidate(candidate, context) {
     && context.numbering
     && ["letter", "local"].includes(context.numbering.kind)
     && !context.numberingContextValid;
+
+  if (context.frontMatter) {
+    candidate.admissionReason = "front matter above the abstract";
+    return;
+  }
 
   if (caption || repeatedRunningBand || authorMetadata || context.bibliographyEntry
     || garbageReason || unsupportedNumbering) {
@@ -1670,6 +1706,10 @@ function hasPlausibleParentSection(index, numbering, candidates, parentKinds) {
 }
 
 function assignDepths(candidates, numberedIndentTiers) {
+  if (candidates.length && !candidates.some((candidate) => parseSectionNumber(candidate.rawTitle))) {
+    assignStyleLadderDepths(candidates);
+    return;
+  }
   const styleDepths = new Map();
   const establishedIndents = new Map(numberedIndentTiers);
 
@@ -1712,6 +1752,141 @@ function inferDepthFromSequence(candidate, previous) {
   if (xDelta >= 12) return Math.min(previous.depth + 1, 5);
   if (xDelta <= -12) return Math.max(previous.depth - 1, 0);
   return previous.depth;
+}
+
+// Unnumbered headings (as in the older ACM SIGCHI template: ALL CAPS bold,
+// then Title Case bold, then italic, all at the body's size) rank by how they
+// look: larger first, then ALL CAPS, then upright, then italic.
+function headingStyleRank(candidate) {
+  return [
+    -roundTo(candidate.fontSize || 0, 0.5),
+    isAllCaps(candidate.rawTitle) ? 0 : 1,
+    candidate.italic && !candidate.bold ? 1 : 0
+  ];
+}
+
+function assignStyleLadderDepths(candidates) {
+  const keys = [...new Set(candidates.map((candidate) => headingStyleRank(candidate).join("|")))]
+    .map((key) => key.split("|").map(Number))
+    .sort((left, right) => left[0] - right[0] || left[1] - right[1] || left[2] - right[2])
+    .map((key) => key.join("|"));
+  for (const candidate of candidates) {
+    candidate.depth = Math.min(keys.indexOf(headingStyleRank(candidate).join("|")), 5);
+  }
+  // A heading never sits more than one level below the one before it.
+  candidates.forEach((candidate, index) => {
+    const previous = candidates[index - 1];
+    candidate.depth = previous ? Math.min(candidate.depth, previous.depth + 1) : 0;
+  });
+}
+
+// Where the front matter ends: the first Abstract (or Introduction) heading candidate.
+function findFrontMatterEnd(candidates) {
+  const index = candidates.findIndex((candidate) => /^(?:abstract|introduction)$/i.test(stripSectionNumber(collapseWhitespace(candidate.rawTitle))));
+  return index;
+}
+
+// Lines set wholly in a bold or italic font unlike the body's, short and on
+// their own line, flush with their column: headings that the layout parser
+// merged into the paragraph below them.
+function collectStyledLineCandidates(pages, bodyFont) {
+  const candidates = [];
+  pages.forEach((page, pageOffset) => {
+    const pageIndex = (Number.isInteger(page.pageNum) ? page.pageNum : pageOffset + 1) - 1;
+    const items = (page.textItems || []).filter((item) => typeof item.text === "string" && item.text.trim());
+    if (!items.length || !page.width) return;
+    const lines = groupTextItemLines(items, page.width);
+    // Each column's left edge: where most of its body lines start.
+    const leftEdges = new Map();
+    for (const column of [0, 1]) {
+      const starts = lines
+        .filter((line) => line.column === column && !line.bold && !line.italic)
+        .map((line) => roundTo(line.x, 1));
+      const edge = weightedMode(starts.map((x) => ({ x, text: "xx" })), (entry) => entry.x);
+      if (edge != null) leftEdges.set(column, Number(edge));
+    }
+    const typicalWidth = Number(weightedMode(lines.filter((line) => !line.bold && !line.italic).map((line) => ({ w: roundTo(line.width, 10), text: "xx" })), (entry) => entry.w)) || page.width / 2;
+    lines.forEach((line, lineIndex) => {
+      if (!line.bold && !line.italic) return;
+      const text = collapseWhitespace(line.text);
+      if (!text || text.length > 100 || wordCount(text) > 12) return;
+      if ((text.match(/\p{L}/gu) || []).length < 3) return;
+      if (/[.,;]$/.test(text)) return;
+      if (normalizeFontName(line.fontName) === bodyFont.fontName && !line.bold && !line.italic) return;
+      const edge = leftEdges.get(line.column);
+      if (edge != null && Math.abs(line.x - edge) > 4) return;
+      if (line.width > typicalWidth * 0.85) return;
+      const bbox = { x: line.x, y: line.y, width: line.width, height: line.height };
+      const style = { fontName: normalizeFontName(line.fontName), fontSize: line.fontSize, bold: line.bold };
+      candidates.push({
+        rawTitle: text,
+        title: stripSectionNumber(text),
+        pageIndex,
+        pageWidth: page.width,
+        pageHeight: page.height,
+        bbox,
+        source: "styled-line",
+        anchorType: "span",
+        blockIndex: null,
+        spanText: text,
+        blockKind: null,
+        liteParseLevel: null,
+        documentOrder: pageIndex * 10000 + lineIndex,
+        fontName: style.fontName,
+        fontSize: line.fontSize,
+        bold: line.bold,
+        italic: line.italic,
+        styledLine: true,
+        lineCount: 1,
+        visuallyIsolated: true,
+        extraVerticalWhitespace: false,
+        gapAbove: null,
+        gapBelow: null,
+        styleSignature: `${makeStyleSignature(style, bbox)}|${line.italic ? "italic" : ""}`,
+        score: 0,
+        confidence: null,
+        matchedSignals: [],
+        rejectedSignals: [],
+        admitted: false,
+        admissionReason: "rejected",
+        hardVeto: false
+      });
+    });
+  });
+  return candidates;
+}
+
+// LiteParse text items (y down) as lines per column.
+function groupTextItemLines(items, pageWidth) {
+  const sorted = [...items].sort((left, right) => left.y - right.y || left.x - right.x);
+  const lines = [];
+  for (const item of sorted) {
+    const size = effectiveFontSize(item) || 10;
+    const column = item.x >= pageWidth * 0.48 ? 1 : 0;
+    const line = lines.find((entry) => entry.column === column && Math.abs(entry.y - item.y) <= size * 0.35);
+    if (line) line.items.push(item);
+    else lines.push({ column, y: item.y, items: [item] });
+  }
+  return lines.map((line) => {
+    const lineItems = line.items.sort((left, right) => left.x - right.x);
+    const x = Math.min(...lineItems.map((item) => item.x));
+    const right = Math.max(...lineItems.map((item) => item.x + item.width));
+    const letters = (item) => nonWhitespaceLength(item.text);
+    const total = lineItems.reduce((sum, item) => sum + letters(item), 0) || 1;
+    const share = (test) => lineItems.reduce((sum, item) => sum + (test(item) ? letters(item) : 0), 0) / total;
+    return {
+      column: line.column,
+      y: Math.min(...lineItems.map((item) => item.y)),
+      x,
+      width: right - x,
+      height: Math.max(...lineItems.map((item) => item.height || effectiveFontSize(item))),
+      text: lineItems.map((item) => item.text).join(" "),
+      fontName: String(weightedMode(lineItems, (item) => item.fontName) || ""),
+      fontSize: Number(weightedMode(lineItems, (item) => roundTo(effectiveFontSize(item), 0.25)) || 0),
+      bold: share(isBoldTextItem) >= 0.95,
+      italic: share(isItalicTextItem) >= 0.95
+    };
+  }).sort((left, right) => left.column - right.column || left.y - right.y);
 }
 
 function toOutlineItem(candidate) {
@@ -1794,10 +1969,14 @@ function summarizeBlockStyle(block, items, bodyFont) {
   const boldChars = items.reduce((sum, item) =>
     sum + (isBoldTextItem(item) ? nonWhitespaceLength(item.text) : 0), 0
   );
+  const italicChars = items.reduce((sum, item) =>
+    sum + (isItalicTextItem(item) ? nonWhitespaceLength(item.text) : 0), 0
+  );
   return {
     fontSize: Number(fontSizes ?? bodyFont.fontSize),
     fontName: String(fontNames ?? bodyFont.fontName),
-    bold: Boolean(block.bold) || (totalChars > 0 && boldChars / totalChars >= 0.6)
+    bold: Boolean(block.bold) || (totalChars > 0 && boldChars / totalChars >= 0.6),
+    italic: totalChars > 0 && italicChars / totalChars >= 0.6
   };
 }
 
@@ -2096,6 +2275,10 @@ function effectiveFontSize(item) {
   if (Number(item.fontSize) > 1.5) return Number(item.fontSize);
   if (Number(item.fontHeight) > 0) return Number(item.fontHeight);
   return Number(item.height) || 0;
+}
+
+function isItalicTextItem(item) {
+  return /italic|oblique/i.test(item.fontName || "");
 }
 
 function isBoldTextItem(item) {
