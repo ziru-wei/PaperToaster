@@ -212,6 +212,7 @@ function matchesFromInferredOutline(outline, blocks) {
       source: entry.source,
       anchorType: entry.anchorType,
       spanText: entry.spanText,
+      continuationText: entry.continuationText || null,
       bbox: entry.bbox,
       matchType: entry.anchorType === "span"
         ? "inferred-source-span"
@@ -301,9 +302,13 @@ function buildInferredOutlineMarkdown(pages, matches, title, blocks) {
       page.blocks || [],
       rewrites
     );
-    return rewriteSpanHeadings(
+    const spanRewritten = rewriteSpanHeadings(
       blockRewritten,
       spanMatches.filter((match) => match.resolvedPageIndex === pageIndex)
+    );
+    return dropHeadingContinuations(
+      spanRewritten,
+      matches.filter((match) => match.continuationText && match.resolvedPageIndex === pageIndex)
     );
   }).join("\n\n").trim();
   return titleBlock ? `${body}\n` : `# ${title}\n\n${body}\n`;
@@ -793,6 +798,24 @@ function rewriteSpanHeadings(markdown, matches) {
   return lines.join("\n").trim();
 }
 
+// A heading joined from two lines: the second line still stands below it in
+// the page's text, where it would read as the start of the paragraph.
+function dropHeadingContinuations(markdown, matches) {
+  const lines = markdown.split("\n");
+  for (const match of matches) {
+    const heading = lines.findIndex((line) => /^#{1,6}\s/.test(line)
+      && normalizeSpanSearchText(stripMarkdownLineSyntax(line)) === normalizeSpanSearchText(match.title));
+    if (heading < 0) continue;
+    const next = lines.findIndex((line, index) => index > heading && line.trim());
+    if (next < 0 || next > heading + 3) continue;
+    const split = splitMarkdownHeadingSpan(lines[next], match.continuationText);
+    if (!split || split.prefix) continue;
+    if (split.remainder) lines[next] = split.remainder;
+    else lines.splice(next, 1);
+  }
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 function splitMarkdownHeadingSpan(line, spanText) {
   const leadingSyntax = line.match(/^\s{0,3}(?:#{1,6}\s+|[*_]{1,3})?/)?.[0] || "";
   const content = line.slice(leadingSyntax.length);
@@ -903,10 +926,19 @@ function levenshteinDistance(left, right) {
 }
 
 function choosePaperTitle(metadataTitle, blocks, pdfName, pages = []) {
-  if (metadataTitle) return metadataTitle;
-  return largestFirstPageLine(pages)
+  const largest = largestFirstPageLine(pages);
+  // A title left over from the template ("SIGCHI Conference Paper Format")
+  // appears nowhere on the first page: the line set largest there is the title.
+  if (metadataTitle && !(largest && !firstPageMentions(pages, metadataTitle))) return metadataTitle;
+  return largest
     || blocks.find((block) => block.kind === "heading" && block.pageIndex <= 1 && !isStandardSectionLabel(block.text))?.text
     || String(pdfName || "Untitled paper").replace(/\.[^.]+$/, "");
+}
+
+function firstPageMentions(pages, text) {
+  const target = normalizeSpanSearchText(text);
+  const page = normalizeSpanSearchText((pages?.[0]?.textItems || []).map((item) => item.text || "").join(" "));
+  return !target || !page || page.includes(target);
 }
 
 // The paper's title, when the PDF names none: the line set largest on the
@@ -970,6 +1002,7 @@ function inferOutline(pages, pdfFacts, pdfTextPages) {
   );
   const candidates = merged.candidates;
   const frontMatterEnd = findFrontMatterEnd(candidates);
+  const frontMatterAnchor = candidates[frontMatterEnd] || null;
   if (degradedMode) orderDegradedCandidatesByMarkdown(candidates, pages);
   const repeatedBands = findRepeatedPageBandText(candidates, pages);
   const numbered = candidates.map((candidate) => parseSectionNumber(candidate.rawTitle));
@@ -996,12 +1029,20 @@ function inferOutline(pages, pdfFacts, pdfTextPages) {
         && !numbered[index]
         && candidate.fontSize >= bodyFont.fontSize + 3,
       // Above the Abstract on the first page: the title, authors, affiliations.
-      frontMatter: frontMatterEnd >= 0 && index < frontMatterEnd && candidate.pageIndex === 0 && !numbered[index]
+      frontMatter: !numbered[index] && candidate.pageIndex === 0 && frontMatterEnd >= 0 && (
+        index < frontMatterEnd || isAboveOnFirstPage(candidate, frontMatterAnchor)
+      ),
+      // Smaller than the body text: running headers and footers, table cells.
+      smallerThanBody: !degradedMode && !numbered[index]
+        && candidate.fontSize > 0 && candidate.fontSize < bodyFont.fontSize - 1.25,
+      // The first half of a word hyphenated across lines (a table cell).
+      brokenWord: /\p{Ll}-$/u.test(collapseWhitespace(candidate.rawTitle))
     };
     scoreCandidate(candidate, context);
   });
 
-  const admitted = candidates.filter((candidate) => candidate.admitted);
+  dropKeywordsAfterAbstract(candidates.filter((candidate) => candidate.admitted));
+  const admitted = joinWrappedHeadings(candidates.filter((candidate) => candidate.admitted));
   assignDepths(admitted, numberedIndentTiers);
   const inferredTree = nestOutline(admitted.map(toOutlineItem));
   const flatOutline = flattenOutlineTree(inferredTree);
@@ -1578,6 +1619,13 @@ function scoreCandidate(candidate, context) {
     return;
   }
 
+  if (context.smallerThanBody || context.brokenWord) {
+    candidate.admissionReason = context.smallerThanBody
+      ? "set smaller than the body text"
+      : "ends in a word broken across lines";
+    return;
+  }
+
   if (caption || repeatedRunningBand || authorMetadata || context.bibliographyEntry
     || garbageReason || unsupportedNumbering) {
     candidate.hardVeto = true;
@@ -1757,21 +1805,41 @@ function inferDepthFromSequence(candidate, previous) {
 // Unnumbered headings (as in the older ACM SIGCHI template: ALL CAPS bold,
 // then Title Case bold, then italic, all at the body's size) rank by how they
 // look: larger first, then ALL CAPS, then upright, then italic.
-function headingStyleRank(candidate) {
+// Sizes within 1.25pt of the most common heading size count as that size: a
+// PDF's font sizes drift a little between headings of the same level.
+function headingStyleRank(candidate, commonSize) {
+  const size = candidate.fontSize || 0;
   return [
-    -roundTo(candidate.fontSize || 0, 0.5),
+    -(commonSize && Math.abs(size - commonSize) <= 1.25 ? commonSize : roundTo(size, 0.5)),
     isAllCaps(candidate.rawTitle) ? 0 : 1,
     candidate.italic && !candidate.bold ? 1 : 0
   ];
 }
 
 function assignStyleLadderDepths(candidates) {
-  const keys = [...new Set(candidates.map((candidate) => headingStyleRank(candidate).join("|")))]
+  const commonSize = Number(mode(candidates.map((candidate) => roundTo(candidate.fontSize || 0, 0.5)))) || 0;
+  const rankOf = (candidate) => headingStyleRank(candidate, commonSize);
+  const counts = new Map();
+  for (const candidate of candidates) {
+    const key = rankOf(candidate).join("|");
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  // A look only one heading has, in an odd size, is that size's slip: it takes
+  // the level of the headings that look like it in every other way.
+  const keyOf = (candidate) => {
+    const rank = rankOf(candidate);
+    const key = rank.join("|");
+    if (counts.get(key) > 1) return key;
+    const twin = [...counts.keys()].find((other) => other !== key && counts.get(other) > 1
+      && other.split("|").slice(1).join("|") === rank.slice(1).join("|"));
+    return twin || key;
+  };
+  const keys = [...new Set(candidates.map(keyOf))]
     .map((key) => key.split("|").map(Number))
     .sort((left, right) => left[0] - right[0] || left[1] - right[1] || left[2] - right[2])
     .map((key) => key.join("|"));
   for (const candidate of candidates) {
-    candidate.depth = Math.min(keys.indexOf(headingStyleRank(candidate).join("|")), 5);
+    candidate.depth = Math.min(keys.indexOf(keyOf(candidate)), 5);
   }
   // A heading never sits more than one level below the one before it.
   candidates.forEach((candidate, index) => {
@@ -1784,6 +1852,89 @@ function assignStyleLadderDepths(candidates) {
 function findFrontMatterEnd(candidates) {
   const index = candidates.findIndex((candidate) => /^(?:abstract|introduction)$/i.test(stripSectionNumber(collapseWhitespace(candidate.rawTitle))));
   return index;
+}
+
+// Above the Abstract (or Introduction) heading on the first page: the title,
+// authors and affiliations, whatever order the layout parser read them in.
+function isAboveOnFirstPage(candidate, anchor) {
+  if (!anchor || anchor === candidate || anchor.pageIndex !== 0 || !candidate.bbox || !anchor.bbox) return false;
+  return candidate.bbox.y + (candidate.bbox.height || 0) <= anchor.bbox.y;
+}
+
+const KEYWORD_LABEL = /^(?:(?:acm\s+)?classification\s+keywords|author\s+keywords|keywords?|index\s+terms|general\s+terms|categories\s+and\s+subject\s+descriptors|ccs\s+concepts|acm\s+reference\s+format)\b/i;
+
+// Between the Abstract and the first section sit the keywords, the ACM
+// classification and the general terms, and their values: not sections.
+function dropKeywordsAfterAbstract(admitted) {
+  const start = admitted.findIndex((candidate) => /^abstract$/i.test(stripSectionNumber(collapseWhitespace(candidate.rawTitle))));
+  if (start < 0 || admitted[start].pageIndex > 1) return;
+  const abstract = admitted[start];
+  const sameLook = (candidate) => isAllCaps(abstract.rawTitle) && isAllCaps(candidate.rawTitle)
+    && Math.abs((candidate.fontSize || 0) - (abstract.fontSize || 0)) <= 1.25;
+  let end = -1;
+  for (let index = start + 1; index < admitted.length; index += 1) {
+    const candidate = admitted[index];
+    if (candidate.pageIndex > abstract.pageIndex + 1) break;
+    const text = stripSectionNumber(collapseWhitespace(candidate.rawTitle));
+    if (KEYWORD_LABEL.test(text)) continue;
+    if (parseSectionNumber(candidate.rawTitle) || /^introduction$/i.test(text) || sameLook(candidate)) {
+      end = index;
+      break;
+    }
+  }
+  if (end < 0) {
+    // No first section in sight: drop only the labels themselves.
+    for (const candidate of admitted.slice(start + 1)) {
+      if (candidate.pageIndex <= abstract.pageIndex + 1 && KEYWORD_LABEL.test(stripSectionNumber(collapseWhitespace(candidate.rawTitle)))) {
+        candidate.admitted = false;
+        candidate.admissionReason = "keywords or classification, not a section";
+      }
+    }
+    return;
+  }
+  for (const candidate of admitted.slice(start + 1, end)) {
+    candidate.admitted = false;
+    candidate.admissionReason = "keywords or classification between the abstract and the first section";
+  }
+}
+
+const TRAILING_JOINER = /\b(?:and|or|of|for|the|a|an|in|on|to|with|from|by|as|at|via|versus|vs\.?)$/i;
+
+// A heading too long for its column wraps onto a second line, which reads as
+// a heading of its own: join each such pair back into one heading.
+function joinWrappedHeadings(admitted) {
+  const output = [];
+  for (const candidate of admitted) {
+    const previous = output[output.length - 1];
+    if (previous && isWrappedContinuation(previous, candidate)) {
+      previous.rawTitle = `${collapseWhitespace(previous.rawTitle)} ${collapseWhitespace(candidate.rawTitle)}`;
+      previous.title = stripSectionNumber(previous.rawTitle);
+      previous.continuationText = [previous.continuationText, collapseWhitespace(candidate.rawTitle)].filter(Boolean).join(" ");
+      previous.bold ||= candidate.bold;
+      const top = Math.min(previous.bbox.y, candidate.bbox.y);
+      const bottom = Math.max(previous.bbox.y + (previous.bbox.height || 0), candidate.bbox.y + (candidate.bbox.height || 0));
+      const left = Math.min(previous.bbox.x, candidate.bbox.x);
+      const right = Math.max(previous.bbox.x + (previous.bbox.width || 0), candidate.bbox.x + (candidate.bbox.width || 0));
+      previous.bbox = { x: left, y: top, width: right - left, height: bottom - top };
+      candidate.admitted = false;
+      candidate.admissionReason = "second line of the heading above";
+      continue;
+    }
+    output.push(candidate);
+  }
+  return output;
+}
+
+function isWrappedContinuation(first, second) {
+  if (first.pageIndex !== second.pageIndex || !first.bbox || !second.bbox) return false;
+  if (parseSectionNumber(second.rawTitle)) return false;
+  const lineHeight = Math.max(first.bbox.height || 0, second.bbox.height || 0, first.fontSize || 0, 6);
+  const drop = second.bbox.y - first.bbox.y;
+  if (drop <= 0 || drop > lineHeight * 2) return false;
+  if (Math.abs(second.bbox.x - first.bbox.x) > 6) return false;
+  if (Math.abs((second.fontSize || 0) - (first.fontSize || 0)) > 1) return false;
+  const bothCaps = isAllCaps(first.rawTitle) && isAllCaps(second.rawTitle);
+  return bothCaps || TRAILING_JOINER.test(collapseWhitespace(first.rawTitle));
 }
 
 // Lines set wholly in a bold or italic font unlike the body's, short and on
@@ -1899,6 +2050,7 @@ function toOutlineItem(candidate) {
     anchorType: candidate.anchorType,
     blockIndex: candidate.blockIndex,
     spanText: candidate.spanText,
+    continuationText: candidate.continuationText || null,
     bbox: candidate.bbox,
     score: candidate.score,
     confidence: candidate.confidence,

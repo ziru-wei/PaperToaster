@@ -55,7 +55,7 @@ The stored document includes:
 
 Raw LiteParse blocks, PDF.js text items, derived retrieval chunks, overview text, and generated prompt context are not persisted. The final Markdown and source spans stay in IndexedDB until the first question lazily uploads them to the Local Agent Server's managed document store. Later questions send only the document reference and citation map. The single-paper header can download one ZIP containing `outline.json`, `debug.json`, and `output.md` without reparsing.
 
-Cache version `v17` separates new parser output from old cached documents while retaining the canonical `documentKey`, conversations, stars, Labels, notes, and comparison references.
+Cache version `v18` separates new parser output from old cached documents while retaining the canonical `documentKey`, conversations, stars, Labels, notes, and comparison references.
 
 ## Failure Boundaries
 
