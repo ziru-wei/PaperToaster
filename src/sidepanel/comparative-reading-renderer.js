@@ -43,7 +43,7 @@ export function renderComparativeReadingPanel({
   elements.documentTitle.placeholder = "Comparative Reading";
   elements.documentTitle.classList.remove("muted");
   elements.documentTitle.removeAttribute("title");
-  elements.openPaperUrl.disabled = true;
+  if (elements.openPaperUrl) elements.openPaperUrl.disabled = true;
   elements.reloadPdf.disabled = true;
   elements.documentStar.disabled = true;
   elements.conversationThreadArchive.disabled = true;
