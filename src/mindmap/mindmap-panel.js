@@ -467,9 +467,9 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     await commit({ putNodes: [node] }, { select: node.id });
   }
 
-  async function addFloatingCard(x, y, { text = "", annotationId = "" } = {}) {
+  async function addFloatingCard(x, y, { text = "", annotationId = "", style = {} } = {}) {
     if (!state.inLibrary) return null;
-    const node = createFloatingNode({ documentKey: state.documentKey, x, y, text, annotationId });
+    const node = { ...createFloatingNode({ documentKey: state.documentKey, x, y, text, annotationId }), ...style };
     await commit({ putNodes: [node] }, { select: node.id });
     if (!annotationId) startEditing(node.id);
     return node;
@@ -1557,6 +1557,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   }
 
   function createCardContent(node) {
+    if (node.isGroup) return createGroupContent(node);
     const fragment = document.createDocumentFragment();
     const annotation = state.annotations.get(node.annotationId);
     const header = createCardHeader(node);
@@ -1633,6 +1634,113 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       fragment.append(createCommentCard(node, annotation));
     }
     return fragment;
+  }
+
+  // ---- Groups (⌘G): one card holding the selected cards, which can be moved
+  // and connected like any card; ⇧⌘G takes them apart again.
+
+  function isGroupMember(node) {
+    return Boolean(node?.groupedIn) && node.parentId === node.groupedIn && state.nodes.some((item) => item.id === node.groupedIn && item.isGroup);
+  }
+
+  function getGroupMembers(groupId) {
+    return getChildren(state.nodes, groupId).filter((node) => node.groupedIn === groupId);
+  }
+
+  function createGroupContent(group) {
+    const fragment = document.createDocumentFragment();
+    const header = createCardHeader(group);
+    if (header) fragment.append(header);
+    const list = el("div", "mindmap-group-members");
+    for (const member of getGroupMembers(group.id)) {
+      const item = el("div", "mindmap-group-member");
+      item.dataset.memberId = member.id;
+      applyCardColor(item, member);
+      item.classList.toggle("tinted", Boolean(member.tinted) && member.theme !== "dark" && !member.plain);
+      item.classList.toggle("plain", Boolean(member.plain));
+      if (!member.annotationId) {
+        item.classList.toggle("dark", member.theme === "dark");
+        item.classList.toggle("handwritten", Boolean(member.handwritten));
+      }
+      item.append(createCardContent(member));
+      // Members are edited after ungrouping; their resize corners stay off.
+      item.querySelectorAll("[data-resize]").forEach((handle) => handle.remove());
+      list.append(item);
+    }
+    fragment.append(list);
+    return fragment;
+  }
+
+  // Cards in reading order on the map: top to bottom, then left to right.
+  function sortByPlace(ids) {
+    const box = (id) => state.layout?.boxes.get(id) || { x: 0, y: 0 };
+    return [...ids].sort((a, b) => (box(a).y - box(b).y) || (box(a).x - box(b).x));
+  }
+
+  async function groupSelected() {
+    if (!state.inLibrary) return;
+    const ids = sortByPlace(getActionIds().filter((id) => id !== ROOT_ID && state.nodes.some((node) => node.id === id)));
+    if (!ids.length) return;
+    const byId = new Map(state.nodes.map((node) => [node.id, node]));
+    const first = byId.get(ids[0]);
+    const now = Date.now();
+    const box = state.layout?.boxes.get(first.id);
+    // The group takes the first card's place: floating where it floats, or
+    // its spot in the tree (parent, order, side, offsets).
+    const base = isFloating(first)
+      ? createFloatingNode({ documentKey: state.documentKey, x: box?.x ?? Number(first.x) ?? 0, y: box?.y ?? Number(first.y) ?? 0, now })
+      : { ...createFloatingNode({ documentKey: state.documentKey, x: 0, y: 0, now }), floating: false, parentId: first.parentId || "", order: first.order, side: first.side, dy: first.dy || 0, dx: first.dx || 0 };
+    const group = { ...base, isGroup: true, x: isFloating(first) ? base.x : undefined, y: isFloating(first) ? base.y : undefined };
+    const putNodes = [group];
+    const memberIds = new Set(ids);
+    ids.forEach((id, index) => {
+      putNodes.push({ ...byId.get(id), parentId: group.id, groupedIn: group.id, floating: false, order: index + 1, dy: 0, dx: 0, updatedAt: now });
+    });
+    // What hung off the members now hangs off the group.
+    let order = 1;
+    for (const id of ids) {
+      for (const child of getChildren(state.nodes, id)) {
+        if (memberIds.has(child.id) || isGroupMember(child)) continue;
+        putNodes.push({ ...child, parentId: group.id, groupedIn: "", order: order++, updatedAt: now });
+      }
+    }
+    await commit({ putNodes }, { select: group.id });
+  }
+
+  async function ungroupSelected() {
+    const groups = getActionIds().map((id) => state.nodes.find((node) => node.id === id)).filter((node) => node?.isGroup);
+    if (!groups.length) return;
+    const now = Date.now();
+    const putNodes = [];
+    const deleteNodeIds = [];
+    const select = [];
+    for (const group of groups) {
+      const members = getGroupMembers(group.id);
+      const others = getChildren(state.nodes, group.id).filter((node) => node.groupedIn !== group.id);
+      const groupBox = state.layout?.boxes.get(group.id);
+      const groupCard = cards.querySelector(`.mindmap-card[data-node-id="${CSS.escape(group.id)}"]`);
+      const cardTop = groupCard?.getBoundingClientRect().top || 0;
+      members.forEach((member, index) => {
+        if (isFloating(group)) {
+          // Each member floats where it sat inside the group.
+          const item = groupCard?.querySelector(`[data-member-id="${CSS.escape(member.id)}"]`);
+          const offset = item ? (item.getBoundingClientRect().top - cardTop) / state.zoom : index * 40;
+          putNodes.push({ ...member, groupedIn: "", parentId: "", floating: true, x: Math.round(groupBox?.x ?? group.x ?? 0), y: Math.round((groupBox?.y ?? group.y ?? 0) + offset), updatedAt: now });
+        } else {
+          // Members take the group's place among its siblings, in order.
+          putNodes.push({ ...member, groupedIn: "", parentId: group.parentId || "", floating: false, side: group.side, order: Number(group.order) + index / Math.max(1, members.length), dy: group.dy || 0, dx: group.dx || 0, updatedAt: now });
+        }
+        select.push(member.id);
+      });
+      // The group's own children go under its first member.
+      if (members[0]) others.forEach((child) => putNodes.push({ ...child, parentId: members[0].id, updatedAt: now }));
+      deleteNodeIds.push(group.id);
+    }
+    await commit({ putNodes, deleteNodeIds }, { select: select[0] || ROOT_ID });
+    if (select.length > 1) {
+      state.selected = new Set(select);
+      renderSelection();
+    }
   }
 
   function createRootContent() {
@@ -1742,6 +1850,9 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   function renderMap() {
     const children = groupChildren(state.nodes);
+    // A group's members are drawn inside the group's card, not as cards of
+    // their own; the group's other children hang off it like any card's.
+    for (const [parentId, list] of children) children.set(parentId, list.filter((node) => !isGroupMember(node)));
     const elements = new Map();
     const rootCard = el("div", "mindmap-card mindmap-root");
     rootCard.dataset.nodeId = ROOT_ID;
@@ -1752,6 +1863,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       const card = el("div", "mindmap-card");
       card.dataset.nodeId = node.id;
       card.classList.toggle("floating", isFloating(node));
+      card.classList.toggle("mindmap-group", Boolean(node.isGroup));
       // Cards typed by hand can be dark and in a handwritten font.
       if (!node.annotationId) {
         card.classList.toggle("dark", node.theme === "dark");
@@ -2608,6 +2720,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         { icon: node.handwritten ? "type" : "pen-line", label: node.handwritten ? "Regular font" : "Handwritten font", run: () => updateNode(nodeId, { handwritten: !node.handwritten }) }
       ],
       [
+        state.selected.size > 1 ? { icon: "group", label: "Group (⌘G)", run: () => void groupSelected() } : null,
+        node.isGroup ? { icon: "square-dashed", label: "Ungroup (⇧⌘G)", run: () => void ungroupSelected() } : null,
         Number(node.dy) || Number(node.dx) ? { icon: "rotate-ccw-clock", label: "Reset position", run: () => updateNode(nodeId, { dy: 0, dx: 0 }) } : null,
         Number(node.width) ? { icon: "rotate-ccw-clock", label: "Reset width", run: () => updateNode(nodeId, { width: 0 }) } : null,
         node.annotationId ? { icon: "external-link", label: "Go to PDF", run: () => jumpTo(nodeId) } : null
@@ -3013,7 +3127,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       if (!element) {
         // A blank spot: a new card floats there.
         const point = toMapPoint(event.clientX, event.clientY);
-        addFloatingCard(point.x, point.y - 14);
+        // Written straight on the canvas: no background, handwritten.
+        addFloatingCard(point.x, point.y - 14, { style: { plain: true, handwritten: true } });
         return;
       }
       const nodeId = element.dataset.nodeId;
@@ -3187,6 +3302,12 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       pasteFormat();
       return;
     }
+    if (modifier && !event.altKey && event.code === "KeyG") {
+      event.preventDefault();
+      if (event.shiftKey) void ungroupSelected();
+      else void groupSelected();
+      return;
+    }
     if (modifier || event.altKey) return;
     const arrows = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
     if (arrows[event.key]) {
@@ -3254,7 +3375,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
   }, true);
   document.addEventListener("keydown", (event) => {
     const modifier = event.metaKey || event.ctrlKey;
-    const formatKey = modifier && ((event.altKey && event.code === "KeyC") || (event.code === "KeyV" && copiedFormat));
+    const formatKey = modifier && ((event.altKey && event.code === "KeyC") || (event.code === "KeyV" && copiedFormat) || (!event.altKey && event.code === "KeyG"));
     const typing = event.target?.closest?.("textarea, input, select, [contenteditable]:not([contenteditable='false'])");
     // Esc puts the pen kit away wherever the focus is (say, on its own bar).
     if (event.key === "Escape" && canvasPen && !typing && event.target !== canvas) {
