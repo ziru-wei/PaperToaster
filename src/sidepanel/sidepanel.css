@@ -4491,3 +4491,142 @@ body.note-properties-visible #documentLabel,
 body.note-properties-visible #documentStar {
   display: none;
 }
+
+/* ---- Tabs: several papers open in the panel ---- */
+.paper-tabs {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-end;
+  gap: 2px;
+  margin: -8px calc(-1 * var(--sidepanel-page-right-padding)) 0 -14px;
+  padding: 5px 6px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: #e4e4e6;
+  scrollbar-width: none;
+}
+
+.paper-tabs[hidden] {
+  display: none;
+}
+
+.paper-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+body.idle-mode .paper-tabs {
+  margin: 0;
+}
+
+/* The header sits right under the tabs. */
+body.has-paper-tabs header {
+  margin-top: 0;
+}
+
+.paper-tab {
+  position: relative;
+  display: flex;
+  min-width: 72px;
+  max-width: 180px;
+  flex: 1 1 140px;
+  align-items: center;
+  height: 27px;
+  border-radius: 8px 8px 0 0;
+  color: #6b6b6b;
+  background: transparent;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.paper-tab:hover {
+  color: #3a3a3a;
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.paper-tab.active {
+  color: var(--paper-text-color, #262626);
+  background: #f3f3f4;
+}
+
+/* A thin divider between two inactive tabs, as in the browser. */
+.paper-tab:not(.active):not(:hover) + .paper-tab:not(.active):not(:hover)::before {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: -1px;
+  width: 1px;
+  background: rgba(82, 82, 82, 0.2);
+  content: "";
+}
+
+.paper-tab-label {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  flex: 1 1 auto;
+  align-items: center;
+  border: 0;
+  padding: 0 4px 0 10px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 450;
+  text-align: left;
+  cursor: default;
+}
+
+.paper-tab.active .paper-tab-label {
+  font-weight: 550;
+}
+
+.paper-tab-label:focus-visible {
+  outline: 2px solid rgba(64, 120, 220, 0.55);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+.paper-tab-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+}
+
+.paper-tab-close {
+  display: grid;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-right: 5px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  opacity: 0;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.paper-tab.active .paper-tab-close,
+.paper-tab:hover .paper-tab-close {
+  opacity: 0.7;
+}
+
+.paper-tab-close:hover {
+  opacity: 1;
+  background: rgba(82, 82, 82, 0.14);
+}
+
+.paper-tab-close svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
