@@ -1682,6 +1682,26 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
     return found;
   }
 
+  // Pen strokes inside the dragged frames (and frames inside those).
+  function getFrameStrokeIds(ids) {
+    const byId = new Map(state.nodes.map((node) => [node.id, node]));
+    const frameIds = [...ids, ...getFrameMemberIds(ids)];
+    return new Set(frameIds.flatMap((id) => (isFrameGroup(byId.get(id)) && Array.isArray(byId.get(id).strokes) ? byId.get(id).strokes : [])));
+  }
+
+  // The box a pen stroke covers on the map (its points are kept relative to
+  // the title card, at `origin`).
+  function getStrokeBox(stroke, origin = strokeOrigin()) {
+    const points = decodePoints(stroke.pts);
+    if (!points.length) return null;
+    const half = (Number(stroke.size) || 1) / 2;
+    const xs = points.map(([x]) => x);
+    const ys = points.map(([, y]) => y);
+    const left = Math.min(...xs) - half;
+    const top = Math.min(...ys) - half;
+    return { x: origin.x + left, y: origin.y + top, width: Math.max(...xs) + half - left, height: Math.max(...ys) + half - top };
+  }
+
   function isGroupMember(node) {
     return Boolean(node?.groupedIn) && node.parentId === node.groupedIn && state.nodes.some((item) => item.id === node.groupedIn && item.isGroup);
   }
@@ -1722,14 +1742,17 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   async function groupSelected() {
     if (!state.inLibrary) return;
-    // Every selected card joins, whatever its level, in the tree or floating.
-    // Nothing moves: the frame is drawn around the cards where they are.
+    // Every selected card joins, whatever its level, in the tree or floating,
+    // and so do selected pen strokes. Nothing moves: the frame is drawn
+    // around them where they are.
     const ids = sortByPlace([...state.selected].filter((id) => id !== ROOT_ID && state.nodes.some((node) => node.id === id)));
-    if (!ids.length) return;
-    const boxes = ids.map((id) => state.layout?.boxes.get(id)).filter(Boolean);
+    const strokes = state.mapInk.filter((stroke) => state.selectedStrokes.has(stroke.id));
+    if (!ids.length && !strokes.length) return;
+    const boxes = [...ids.map((id) => state.layout?.boxes.get(id)), ...strokes.map((stroke) => getStrokeBox(stroke))].filter(Boolean);
     const x = boxes.length ? Math.min(...boxes.map((box) => box.x)) : 0;
     const y = boxes.length ? Math.min(...boxes.map((box) => box.y)) : 0;
-    const group = { ...createFloatingNode({ documentKey: state.documentKey, x: x - FRAME_PADDING, y: y - FRAME_PADDING }), isGroup: true, members: ids };
+    const group = { ...createFloatingNode({ documentKey: state.documentKey, x: x - FRAME_PADDING, y: y - FRAME_PADDING }), isGroup: true, members: ids, strokes: strokes.map((stroke) => stroke.id) };
+    state.selectedStrokes = new Set();
     await commit({ putNodes: [group] }, { select: group.id });
   }
 
@@ -2021,7 +2044,11 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
         if (inner.length && pass < frames.length) continue;
         placed.add(node.id);
         const subtree = new Set(getSubtreeIds(state.nodes, node.id));
-        const memberBoxes = node.members.filter((id) => !subtree.has(id)).map((id) => boxes.get(id)).filter(Boolean);
+        const strokeIds = new Set(Array.isArray(node.strokes) ? node.strokes : []);
+        const memberBoxes = [
+          ...node.members.filter((id) => !subtree.has(id)).map((id) => boxes.get(id)),
+          ...state.mapInk.filter((stroke) => strokeIds.has(stroke.id)).map((stroke) => getStrokeBox(stroke, boxes.get(ROOT_ID) || { x: 0, y: 0 }))
+        ].filter(Boolean);
         const frame = memberBoxes.length
           ? {
               x: Math.min(...memberBoxes.map((box) => box.x)) - FRAME_PADDING,
@@ -3082,6 +3109,9 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       let allFloating = false;
       // Cards inside a dragged frame: they go along, freely.
       let frameMemberIds = new Set();
+      let frameStrokeIds = new Set();
+      // The strokes that move: the selected ones and those inside dragged frames.
+      const movingStrokeIds = () => new Set([...state.selectedStrokes, ...frameStrokeIds]);
       let target = null;
 
       const move = (moveEvent) => {
@@ -3103,6 +3133,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
           // The cards themselves (with the cards under them) follow the pointer.
           const floatingDragged = dragIds.filter((id) => isFloating(state.nodes.find((node) => node.id === id)));
           frameMemberIds = getFrameMemberIds(dragIds);
+          frameStrokeIds = getFrameStrokeIds(dragIds);
           const floatingMembers = [...frameMemberIds].filter((id) => isFloating(state.nodes.find((node) => node.id === id)));
           freeIds = new Set(collectDeletion(state.nodes, [...floatingDragged, ...floatingMembers]).nodeIds);
           frameMemberIds.forEach((id) => freeIds.add(id));
@@ -3141,9 +3172,9 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
           card.style.transform = `translate(${offset.x}px, ${offset.y}px)`;
         });
         redrawLinksForMove(movingIds, offsetOf);
-        showStrokeShift(state.selectedStrokes, dx / state.zoom, dy / state.zoom);
+        showStrokeShift(movingStrokeIds(), dx / state.zoom, dy / state.zoom);
         // A frame only moves (with its cards); it does not join another card.
-        target = frameMemberIds.size || dragIds.some((id) => isFrameGroup(state.nodes.find((node) => node.id === id)))
+        target = frameMemberIds.size || frameStrokeIds.size || dragIds.some((id) => isFrameGroup(state.nodes.find((node) => node.id === id)))
           ? { zone: "canvas", element: null }
           : getDragTarget(lastPointer.x, lastPointer.y, dragIds, allFloating, lastPointer.alt, lastPointer.shift);
         showDropMark(target);
@@ -3179,7 +3210,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
               card.classList.remove("moving", "joining");
             });
             redrawLinksForMove(movingIds, () => ({ x: 0, y: 0 }));
-            showStrokeShift(state.selectedStrokes, 0, 0);
+            showStrokeShift(movingStrokeIds(), 0, 0);
           };
           if (nodeId === null) return;
           if (!target || upEvent.type === "pointercancel") return settle();
@@ -3189,8 +3220,8 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
             const dx = (lastPointer.x - start.x - panShift.x) / state.zoom;
             const dy = (lastPointer.y - start.y - panShift.y) / state.zoom;
             const free = Boolean(lastPointer.shift);
-            if (Math.hypot(allFloating || free || frameMemberIds.size || state.selectedStrokes.size ? dx : 0, dy) < 2) return settle();
-            moveDraggedCards(dragIds, dx, dy, { strokeIds: state.selectedStrokes, free, memberIds: frameMemberIds });
+            if (Math.hypot(allFloating || free || frameMemberIds.size || movingStrokeIds().size ? dx : 0, dy) < 2) return settle();
+            moveDraggedCards(dragIds, dx, dy, { strokeIds: movingStrokeIds(), free, memberIds: frameMemberIds });
           } else {
             // The moved card is kept in view (say, after crossing to the other side).
             moveCards(dragIds, target.parentId, target.index, target.side).then(() => revealNode(nodeId));
