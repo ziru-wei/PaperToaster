@@ -1,5 +1,9 @@
 import { MessageType } from "../shared/messages.js";
-import { openExtensionPageInExistingTab, openPaperUrlInExistingTab } from "../browser/open-paper-tab.js";
+import {
+  getOpenPaperDocumentKeys,
+  openExtensionPageInExistingTab,
+  openPaperUrlInExistingTab
+} from "../browser/open-paper-tab.js";
 import { isPoppedOutSidePanel } from "../shared/side-panel-window.js";
 import {
   COMPARATIVE_PROMPT_PRESETS_KEY,
@@ -31,6 +35,7 @@ import { hydrateBreadTextElement } from "./bread-text.js";
 import { createSelectionPanelController } from "./selection-panel-controller.js";
 import { createSidePanelDocumentContext } from "./sidepanel-document-context.js";
 import { createPaperTabsController } from "./paper-tabs-controller.js";
+import { getStoredDocumentByDocumentKey } from "../storage/document-store.js";
 import { getSidePanelElements } from "./sidepanel-elements.js";
 import { createAgentOfflineComposerHint } from "./agent-offline-composer-hint.js";
 import { initializeUpdateNotice } from "../components/update-notice.js";
@@ -172,6 +177,7 @@ const documentContext = createSidePanelDocumentContext({
 const paperTabs = createPaperTabsController({
   container: document.querySelector("#paperTabs"),
   onSelect: (tab) => showPaperTab(tab),
+  onOpenInMainView: (tab) => void openPaperTabInMainView(tab),
   onClose: ({ wasActive, next }) => {
     if (!wasActive) return;
     if (next) {
@@ -196,6 +202,36 @@ async function showPaperTab(tab) {
     documentContext.showError(`Could not open this paper.\n${error.message || String(error)}`);
   }
 }
+
+// Double click: the main view goes to the paper (its open tab, or a new one).
+async function openPaperTabInMainView(tab) {
+  try {
+    let url = tab.url;
+    if (!url) {
+      const stored = await getStoredDocumentByDocumentKey(tab.documentKey).catch(() => null);
+      url = stored?.url || "";
+    }
+    await openPaperUrlInExistingTab(url);
+  } catch (error) {
+    documentContext.showError(`Could not open this paper.\n${error.message || String(error)}`);
+  }
+}
+
+// The short line on a tab: its paper is open in a browser tab.
+let openPapersTimer = null;
+function scheduleOpenPapersRefresh() {
+  clearTimeout(openPapersTimer);
+  openPapersTimer = setTimeout(async () => {
+    paperTabs.setOpenInBrowser(await getOpenPaperDocumentKeys());
+  }, 200);
+}
+chrome.tabs.onCreated?.addListener(scheduleOpenPapersRefresh);
+chrome.tabs.onRemoved?.addListener(scheduleOpenPapersRefresh);
+chrome.tabs.onActivated?.addListener(scheduleOpenPapersRefresh);
+chrome.tabs.onUpdated?.addListener((tabId, changeInfo) => {
+  if (changeInfo.url || changeInfo.status === "complete") scheduleOpenPapersRefresh();
+});
+scheduleOpenPapersRefresh();
 
 elements.documentTitle.addEventListener("input", () => {
   const documentKey = documentContext.getCurrentDocument()?.documentKey;
