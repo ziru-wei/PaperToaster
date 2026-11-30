@@ -302,8 +302,10 @@ function openPaperLabelEditor({
   };
 
   function render() {
-    // Chips for the paper's labels, then the search box.
-    searchRow.replaceChildren(...selected.map((name) => {
+    // Chips for the paper's labels, then the search box. The box itself stays
+    // in place: taking it out of the page, even to put it straight back,
+    // would drop its focus and caret on every keystroke.
+    const chips = selected.map((name) => {
       const chip = createLabelPill(name, findOption(options, name), appearance);
       chip.classList.add("paper-group-chip");
       const removeButton = document.createElement("button");
@@ -318,7 +320,12 @@ function openPaperLabelEditor({
       });
       chip.append(removeButton);
       return chip;
-    }), input);
+    });
+    [...searchRow.children].forEach((child) => {
+      if (child !== input) child.remove();
+    });
+    if (input.parentElement !== searchRow) searchRow.append(input);
+    input.before(...chips);
 
     const typed = normalizeLabelName(input.value);
     const query = typed.toLowerCase();
