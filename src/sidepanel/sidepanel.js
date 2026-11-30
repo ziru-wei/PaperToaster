@@ -36,6 +36,7 @@ import { initializeUpdateNotice } from "../components/update-notice.js";
 import { createDuplicatePaperNotice } from "../components/duplicate-paper-notice.js";
 
 import { createMindMapPanel } from "../mindmap/mindmap-panel.js";
+import { refreshPaperPropertiesPanels } from "./paper-properties-panel.js";
 
 const SAVED_QA_TOGGLE_TOP_KEY = "savedQaToggleTopPercent";
 
@@ -380,6 +381,9 @@ async function setWorkspaceView(view) {
 // The notebook is rendered only while it is the side in view.
 async function syncNotebookView() {
   const wantNotebook = isWorkspaceAvailable() && workspaceView === "note";
+  // The note panel lists the paper's properties, so the header's compact
+  // label and star step aside while it shows.
+  document.body.classList.toggle("note-properties-visible", wantNotebook);
   if (conversation.isSavedQuestionAnswerViewActive() !== wantNotebook) {
     await conversation.setSavedQuestionAnswerViewActive(wantNotebook);
   }
@@ -521,6 +525,7 @@ chrome.runtime.onMessage.addListener((message) => {
     message.documentKey === documentContext.getCurrentDocument()?.documentKey
   ) {
     paperActions.refresh();
+    refreshPaperPropertiesPanels(message.documentKey);
     conversation.refreshPaperShortNote().catch((error) => {
       addDiagnostic(`Could not refresh paper short note: ${error.message || String(error)}`);
     });

@@ -1,3 +1,4 @@
+import { createPaperPropertiesPanel } from "./paper-properties-panel.js";
 import { renderMarkdownInto } from "../markdown/render-markdown.js";
 import {
   normalizeAiResponseMarkdown,
@@ -385,7 +386,11 @@ function createPaperUserNoteElement(options) {
     onCommit: options.onUserNoteCommit,
     onError: options.onUserNoteError
   });
-  note.prepend(createPaperShortNoteCallout(options));
+  // The paper's properties (Notion-style rows, then its video), then the short note.
+  note.prepend(
+    createPaperPropertiesPanel({ documentKey: options.documentKey, onError: options.onPropertyError }),
+    createPaperShortNoteCallout(options)
+  );
   return note;
 }
 
