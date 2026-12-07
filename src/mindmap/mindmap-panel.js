@@ -1411,7 +1411,7 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
 
   function onPenSelectDown(event) {
     const tool = state.ink.tool;
-    if (!String(tool).startsWith("select") || event.button !== 0) return;
+    if (!String(tool).startsWith("select") || event.button !== 0 || event.pointerType === "touch") return;
     event.preventDefault();
     event.stopPropagation();
     // So Backspace deletes what gets selected.
@@ -3057,7 +3057,9 @@ export function createMindMapPanel({ root, onRequestShow, onError, onAskAboutCar
       if ((event.button !== 0 && event.button !== 1) || event.target.closest("button, textarea, input")) return;
       surface.focus({ preventScroll: true });
       hideContextMenu();
-      if (pannable && (event.button === 1 || spaceHeld)) {
+      // While the pen is on, a finger pans the map; only the pencil writes.
+      const fingerOnInk = event.pointerType === "touch" && event.target.closest?.(".pt-ink-layer.writing");
+      if (pannable && (event.button === 1 || spaceHeld || fingerOnInk)) {
         startPan(event);
         return;
       }

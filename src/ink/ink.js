@@ -208,7 +208,8 @@ export function paintStrokes(group, strokes) {
 // Pen, eraser and ink on one ink surface (from createInkSurface). `getStrokes()`
 // gives the strokes now; `onChange(strokes)` saves a new list (after each
 // stroke or erase). A pen writes and its eraser end erases; the mouse does
-// what the tool says.
+// what the tool says. A finger never writes: on a tablet the finger (and a
+// palm resting on the screen) scrolls and pans while the pencil writes.
 export function attachInkWriting(svg, { getStrokes, onChange, getTool = () => "pen", getInk = () => "black", getWidth = () => "thin" }) {
   let drawing = null;
   let frame = 0;
@@ -244,6 +245,8 @@ export function attachInkWriting(svg, { getStrokes, onChange, getTool = () => "p
   }
 
   function onDown(event) {
+    // Left alone, so the page under the layer scrolls or pans.
+    if (event.pointerType === "touch") return;
     if (drawing || (event.pointerType === "mouse" && event.button !== 0 && event.button !== 5)) return;
     // A selection tool (box or lasso, where offered) is handled by the page.
     if (String(getTool()).startsWith("select") && !erasing(event)) return;
@@ -293,6 +296,14 @@ export function attachInkWriting(svg, { getStrokes, onChange, getTool = () => "p
   }
 
   const stop = (event) => event.stopPropagation();
+  // The layer lets fingers scroll (touch-action in ink.css); the pencil must
+  // not, so its touches have their default (scrolling) cancelled. iPad Safari
+  // marks a pencil's touches as "stylus".
+  const holdPencil = (event) => {
+    if ([...event.changedTouches].some((touch) => touch.touchType === "stylus")) event.preventDefault();
+  };
+  svg.addEventListener("touchstart", holdPencil, { passive: false });
+  svg.addEventListener("touchmove", holdPencil, { passive: false });
   svg.addEventListener("pointerdown", onDown);
   svg.addEventListener("pointermove", onMove);
   svg.addEventListener("pointerup", onUp);
@@ -306,6 +317,8 @@ export function attachInkWriting(svg, { getStrokes, onChange, getTool = () => "p
     svg.removeEventListener("pointermove", onMove);
     svg.removeEventListener("pointerup", onUp);
     svg.removeEventListener("pointercancel", onUp);
+    svg.removeEventListener("touchstart", holdPencil);
+    svg.removeEventListener("touchmove", holdPencil);
     for (const type of ["click", "dblclick", "dragstart", "mousedown"]) svg.removeEventListener(type, stop);
     svg.classList.remove("writing");
     live.remove();
