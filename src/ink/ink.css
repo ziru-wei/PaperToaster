@@ -12,7 +12,8 @@
 .pt-ink-layer.writing {
   pointer-events: auto;
   cursor: crosshair;
-  touch-action: none;
+  /* Fingers scroll and zoom; the pencil's touches are held in ink.js. */
+  touch-action: pan-x pan-y pinch-zoom;
   -webkit-user-select: none;
   user-select: none;
 }
